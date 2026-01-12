@@ -1,0 +1,52 @@
+# Docker
+.docker/
+*.log
+
+# Database data (keep structure, ignore data)
+db/data/**/*
+!db/data/.gitkeep
+
+# Configuration backups
+config/*.bak
+config/*.orig
+config/*.swp
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Build artifacts
+*.tar.gz
+packages/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Logs
+*.log
+logs/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Node (if any)
+node_modules/
+npm-debug.log

@@ -1,0 +1,370 @@
+services:
+  # Base image with SeisComP pre-installed
+  # This must be built first before other services
+  base:
+    build:
+      context: .
+      dockerfile: base.Dockerfile
+    image: seiscomp-base:latest
+    container_name: seiscomp-base
+    platform: linux/amd64
+    # This service is only for building the base image
+    # Use a minimal command that exits successfully
+    command: ["/bin/sh", "-c", "exit 0"]
+    restart: "no"
+
+  db:
+    image: postgres:16
+    container_name: seiscomp-db
+    environment:
+      POSTGRES_USER: seiscomp
+      POSTGRES_PASSWORD: seiscomp
+      POSTGRES_DB: seiscomp
+      SC7_DB_USER_READ: seiscomp_ro
+      SC7_DB_PASS_READ: seiscomp_ro
+      SC7_DB_USER_WRITE: seiscomp_rw
+      SC7_DB_PASS_WRITE: seiscomp_rw
+    volumes:
+      - ./db/data:/var/lib/postgresql/data
+      - ./db/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+    ports:
+      - "5433:5432"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U seiscomp -d seiscomp"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  scmaster:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: seiscomp-base:latest
+    image: seiscomp-scmaster:latest
+    container_name: seiscomp-scmaster
+    platform: linux/amd64
+    depends_on:
+      base:
+        condition: service_started
+      db:
+        condition: service_healthy
+    environment:
+      SC7_DB_HOST: db
+      SC7_DB_PORT: 5432
+      SC7_DB_NAME: seiscomp
+      SC7_DB_USER_READ: seiscomp_ro
+      SC7_DB_PASS_READ: seiscomp_ro
+      SC7_DB_USER_WRITE: seiscomp_rw
+      SC7_DB_PASS_WRITE: seiscomp_rw
+      POSTGRES_USER: seiscomp
+      POSTGRES_PASSWORD: seiscomp
+      SC7_SERVICE: scmaster
+      USE_GSM: "1"
+      GSM_PACKAGES: "seiscomp"
+      # Optional: SeisComP setup configuration (for seiscomp setup)
+      # These values are used during initial setup to configure Agency ID, Datacenter ID, etc.
+      # Leave empty to use defaults, or set custom values
+      SC7_AGENCY_ID: ${SC7_AGENCY_ID:-}
+      SC7_DATACENTER_ID: ${SC7_DATACENTER_ID:-}
+      SC7_ORGANIZATION: ${SC7_ORGANIZATION:-}
+      SC7_EVENTID_PREFIX: ${SC7_EVENTID_PREFIX:-}
+    volumes:
+      - ./config:/opt/seiscomp/etc
+      - ./data:/opt/seiscomp/data
+    ports:
+      - "18180:18180"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'scmaster' > /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+
+  scautopick:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: seiscomp-base:latest
+    image: seiscomp-scautopick:latest
+    container_name: seiscomp-scautopick
+    platform: linux/amd64
+    depends_on:
+      base:
+        condition: service_started
+      scmaster:
+        condition: service_healthy
+    environment:
+      SC7_DB_HOST: db
+      SC7_DB_PORT: 5432
+      SC7_DB_USER_READ: seiscomp_ro
+      POSTGRES_USER: seiscomp
+      POSTGRES_PASSWORD: seiscomp
+      SC7_DB_PASS_READ: seiscomp_ro
+      SC7_DB_USER_WRITE: seiscomp_rw
+      SC7_DB_PASS_WRITE: seiscomp_rw
+      SC7_DB_NAME: seiscomp
+      SC7_SERVICE: scautopick
+      SC7_MESSAGING_HOST: scmaster
+      SC7_MESSAGING_QUEUE: production
+      USE_GSM: "1"
+    volumes:
+      - ./config:/opt/seiscomp/etc
+      - ./data:/opt/seiscomp/data
+    restart: unless-stopped
+
+  scevent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: seiscomp-base:latest
+    image: seiscomp-scevent:latest
+    container_name: seiscomp-scevent
+    platform: linux/amd64
+    depends_on:
+      base:
+        condition: service_started
+      scmaster:
+        condition: service_healthy
+    environment:
+      SC7_DB_HOST: db
+      SC7_DB_PORT: 5432
+      SC7_DB_USER_READ: seiscomp_ro
+      POSTGRES_USER: seiscomp
+      POSTGRES_PASSWORD: seiscomp
+      SC7_DB_PASS_READ: seiscomp_ro
+      SC7_DB_USER_WRITE: seiscomp_rw
+      SC7_DB_PASS_WRITE: seiscomp_rw
+      SC7_DB_NAME: seiscomp
+      SC7_SERVICE: scevent
+      SC7_MESSAGING_HOST: scmaster
+      SC7_MESSAGING_QUEUE: production
+      USE_GSM: "1"
+    volumes:
+      - ./config:/opt/seiscomp/etc
+      - ./data:/opt/seiscomp/data
+    restart: unless-stopped
+
+  scwfparam:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: seiscomp-base:latest
+    image: seiscomp-scwfparam:latest
+    container_name: seiscomp-scwfparam
+    platform: linux/amd64
+    depends_on:
+      base:
+        condition: service_started
+      scmaster:
+        condition: service_healthy
+    environment:
+      SC7_DB_HOST: db
+      SC7_DB_PORT: 5432
+      SC7_DB_USER_READ: seiscomp_ro
+      POSTGRES_USER: seiscomp
+      POSTGRES_PASSWORD: seiscomp
+      SC7_DB_PASS_READ: seiscomp_ro
+      SC7_DB_USER_WRITE: seiscomp_rw
+      SC7_DB_PASS_WRITE: seiscomp_rw
+      SC7_DB_NAME: seiscomp
+      SC7_SERVICE: scwfparam
+      SC7_MESSAGING_HOST: scmaster
+      SC7_MESSAGING_QUEUE: production
+      USE_GSM: "1"
+    volumes:
+      - ./config:/opt/seiscomp/etc
+      - ./data:/opt/seiscomp/data
+    restart: unless-stopped
+
+  scmag:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: seiscomp-base:latest
+    image: seiscomp-scmag:latest
+    container_name: seiscomp-scmag
+    platform: linux/amd64
+    depends_on:
+      base:
+        condition: service_started
+      scmaster:
+        condition: service_healthy
+    environment:
+      SC7_DB_HOST: db
+      SC7_DB_PORT: 5432
+      SC7_DB_USER_READ: seiscomp_ro
+      POSTGRES_USER: seiscomp
+      POSTGRES_PASSWORD: seiscomp
+      SC7_DB_PASS_READ: seiscomp_ro
+      SC7_DB_USER_WRITE: seiscomp_rw
+      SC7_DB_PASS_WRITE: seiscomp_rw
+      SC7_DB_NAME: seiscomp
+      SC7_SERVICE: scmag
+      SC7_MESSAGING_HOST: scmaster
+      SC7_MESSAGING_QUEUE: production
+      USE_GSM: "1"
+    volumes:
+      - ./config:/opt/seiscomp/etc
+      - ./data:/opt/seiscomp/data
+    restart: unless-stopped
+
+  scamp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: seiscomp-base:latest
+    image: seiscomp-scamp:latest
+    container_name: seiscomp-scamp
+    platform: linux/amd64
+    depends_on:
+      base:
+        condition: service_started
+      scmaster:
+        condition: service_healthy
+    environment:
+      SC7_DB_HOST: db
+      SC7_DB_PORT: 5432
+      SC7_DB_USER_READ: seiscomp_ro
+      POSTGRES_USER: seiscomp
+      POSTGRES_PASSWORD: seiscomp
+      SC7_DB_PASS_READ: seiscomp_ro
+      SC7_DB_USER_WRITE: seiscomp_rw
+      SC7_DB_PASS_WRITE: seiscomp_rw
+      SC7_DB_NAME: seiscomp
+      SC7_SERVICE: scamp
+      SC7_MESSAGING_HOST: scmaster
+      SC7_MESSAGING_QUEUE: production
+      USE_GSM: "1"
+    volumes:
+      - ./config:/opt/seiscomp/etc
+      - ./data:/opt/seiscomp/data
+    restart: unless-stopped
+
+  scdb:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: seiscomp-base:latest
+    image: seiscomp-scdb:latest
+    container_name: seiscomp-scdb
+    platform: linux/amd64
+    depends_on:
+      base:
+        condition: service_started
+      scmaster:
+        condition: service_healthy
+    environment:
+      SC7_DB_HOST: db
+      SC7_DB_PORT: 5432
+      SC7_DB_USER_READ: seiscomp_ro
+      POSTGRES_USER: seiscomp
+      POSTGRES_PASSWORD: seiscomp
+      SC7_DB_PASS_READ: seiscomp_ro
+      SC7_DB_USER_WRITE: seiscomp_rw
+      SC7_DB_PASS_WRITE: seiscomp_rw
+      SC7_DB_NAME: seiscomp
+      SC7_SERVICE: scdb
+      SC7_MESSAGING_HOST: scmaster
+      SC7_MESSAGING_QUEUE: production
+      USE_GSM: "1"
+    volumes:
+      - ./config:/opt/seiscomp/etc
+      - ./data:/opt/seiscomp/data
+    restart: unless-stopped
+
+  scimport:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: seiscomp-base:latest
+    image: seiscomp-scimport:latest
+    container_name: seiscomp-scimport
+    platform: linux/amd64
+    depends_on:
+      base:
+        condition: service_started
+      scmaster:
+        condition: service_healthy
+    environment:
+      SC7_DB_HOST: db
+      SC7_DB_PORT: 5432
+      SC7_DB_USER_READ: seiscomp_ro
+      POSTGRES_USER: seiscomp
+      POSTGRES_PASSWORD: seiscomp
+      SC7_DB_PASS_READ: seiscomp_ro
+      SC7_DB_USER_WRITE: seiscomp_rw
+      SC7_DB_PASS_WRITE: seiscomp_rw
+      SC7_DB_NAME: seiscomp
+      SC7_SERVICE: scimport
+      SC7_MESSAGING_HOST: scmaster
+      SC7_MESSAGING_QUEUE: production
+      USE_GSM: "1"
+    volumes:
+      - ./config:/opt/seiscomp/etc
+      - ./data:/opt/seiscomp/data
+    restart: unless-stopped
+
+  novnc:
+    build:
+      context: .
+      dockerfile: novnc.Dockerfile
+    image: seiscomp-novnc:latest
+    container_name: seiscomp-novnc
+    platform: linux/amd64
+    depends_on:
+      base:
+        condition: service_started
+      db:
+        condition: service_healthy
+      scmaster:
+        condition: service_healthy
+    privileged: true
+    environment:
+      VNC_USER: novncuser
+      VNC_PASS: novncpass
+      VNC_PW: vncpassword
+      VNC_RESOLUTION: 1920x1080
+      SC7_DB_HOST: db
+      SC7_DB_PORT: 5432
+      SC7_DB_USER_READ: seiscomp_ro
+      POSTGRES_USER: seiscomp
+      POSTGRES_PASSWORD: seiscomp
+      SC7_DB_PASS_READ: seiscomp_ro
+      SC7_DB_USER_WRITE: seiscomp_rw
+      SC7_DB_PASS_WRITE: seiscomp_rw
+      SC7_DB_NAME: seiscomp
+      SC7_MESSAGING_HOST: scmaster
+      SC7_MESSAGING_QUEUE: production
+      # Optional: Record stream source for scrttv (waveform data)
+      # Examples:
+      #   SC7_RECORD_STREAM: slink://seedlink.example.com:18000
+      #   SC7_RECORD_STREAM: sdsarchive:///opt/seiscomp/var/lib/archive
+      #   SC7_RECORD_STREAM: file:///path/to/miniseed
+      # Leave empty for database-only mode (no real-time waveforms)
+      SC7_RECORD_STREAM: ${SC7_RECORD_STREAM:-}
+      USE_GSM: "1"
+      GSM_PACKAGES: "seiscomp seiscomp-gui"
+    volumes:
+      - ./config:/opt/seiscomp/etc
+      - ./data:/opt/seiscomp/data
+      # Optional: Mount host directories for maps, NonLinLoc,
+      # - ${HOME}/seiscomp-gui/maps:/opt/seiscomp/share/maps:ro
+      # - ${HOME}/seiscomp-gui/nll:/opt/seiscomp/share/nll:ro
+    ports:
+      - "6080:6080"
+    restart: unless-stopped
+
+volumes:
+  db:
+  # Note: config and data are shared via bind mounts (./config and ./data)
+  # All containers mount the same directories, so config files are automatically shared
