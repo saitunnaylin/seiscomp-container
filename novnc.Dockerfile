@@ -115,31 +115,31 @@ RUN echo '#!/bin/bash' > /usr/local/bin/start-novnc.sh && \
     echo '# Set up SeisComP environment for GUI user' >> /usr/local/bin/start-novnc.sh && \
     echo 'if [[ -d /opt/seiscomp ]]; then' >> /usr/local/bin/start-novnc.sh && \
     echo '  export SEISCOMP_ROOT=/opt/seiscomp' >> /usr/local/bin/start-novnc.sh && \
-  echo '  echo "export DISPLAY=:1" >> /home/${VNC_USER}/.bashrc' >> /usr/local/bin/start-novnc.sh && \
-  echo '  echo "export SEISCOMP_ROOT=/opt/seiscomp" >> /home/${VNC_USER}/.bashrc' >> /usr/local/bin/start-novnc.sh && \
-  echo '  echo "export PATH=\\$SEISCOMP_ROOT/bin:\\$PATH" >> /home/${VNC_USER}/.bashrc' >> /usr/local/bin/start-novnc.sh && \
-  echo '  echo "export LD_LIBRARY_PATH=\\$SEISCOMP_ROOT/lib:\\${LD_LIBRARY_PATH:-}" >> /home/${VNC_USER}/.bashrc' >> /usr/local/bin/start-novnc.sh && \
-  echo '  echo "export XDG_RUNTIME_DIR=/tmp/runtime-${VNC_USER}" >> /home/${VNC_USER}/.bashrc' >> /usr/local/bin/start-novnc.sh && \
-  echo '  # Also set LD_LIBRARY_PATH in .profile for non-interactive shells' >> /usr/local/bin/start-novnc.sh && \
-  echo '  echo "export SEISCOMP_ROOT=/opt/seiscomp" >> /home/${VNC_USER}/.profile' >> /usr/local/bin/start-novnc.sh && \
-  echo '  echo "export PATH=\\$SEISCOMP_ROOT/bin:\\$PATH" >> /home/${VNC_USER}/.profile' >> /usr/local/bin/start-novnc.sh && \
-  echo '  echo "export LD_LIBRARY_PATH=\\$SEISCOMP_ROOT/lib:\\${LD_LIBRARY_PATH:-}" >> /home/${VNC_USER}/.profile' >> /usr/local/bin/start-novnc.sh && \
-  echo '  # Create wrapper scripts for SeisComP GUI applications to ensure LD_LIBRARY_PATH is set' >> /usr/local/bin/start-novnc.sh && \
-  echo '  mkdir -p /home/${VNC_USER}/bin' >> /usr/local/bin/start-novnc.sh && \
-  echo '  cat > /home/${VNC_USER}/bin/scolv <<EOF' >> /usr/local/bin/start-novnc.sh && \
-  echo '#!/bin/bash' >> /usr/local/bin/start-novnc.sh && \
-  echo 'export SEISCOMP_ROOT=/opt/seiscomp' >> /usr/local/bin/start-novnc.sh && \
-  echo 'export PATH=/opt/seiscomp/bin:$PATH' >> /usr/local/bin/start-novnc.sh && \
-  echo 'export LD_LIBRARY_PATH=/opt/seiscomp/lib:$LD_LIBRARY_PATH' >> /usr/local/bin/start-novnc.sh && \
-  echo 'export DISPLAY=:1' >> /usr/local/bin/start-novnc.sh && \
-  echo 'exec /opt/seiscomp/bin/scolv "$@"' >> /usr/local/bin/start-novnc.sh && \
-  echo 'EOF' >> /usr/local/bin/start-novnc.sh && \
-  echo '  chmod +x /home/${VNC_USER}/bin/scolv' >> /usr/local/bin/start-novnc.sh && \
-  echo '  chown ${VNC_USER}:${VNC_USER} /home/${VNC_USER}/bin/scolv' >> /usr/local/bin/start-novnc.sh && \
-  echo '  # Add user bin to PATH' >> /usr/local/bin/start-novnc.sh && \
-  echo '  echo "export PATH=\\$HOME/bin:\\$PATH" >> /home/${VNC_USER}/.bashrc' >> /usr/local/bin/start-novnc.sh && \
-  echo '  echo "export PATH=\\$HOME/bin:\\$PATH" >> /home/${VNC_USER}/.profile' >> /usr/local/bin/start-novnc.sh && \
-  echo '  mkdir -p /tmp/runtime-${VNC_USER} && chown -R ${VNC_USER}:${VNC_USER} /tmp/runtime-${VNC_USER} && chmod 700 /tmp/runtime-${VNC_USER} 2>/dev/null || true' >> /usr/local/bin/start-novnc.sh && \
+    echo '  echo "export DISPLAY=:1" >> /home/${VNC_USER}/.bashrc' >> /usr/local/bin/start-novnc.sh && \
+    echo '  echo "export SEISCOMP_ROOT=/opt/seiscomp" >> /home/${VNC_USER}/.bashrc' >> /usr/local/bin/start-novnc.sh && \
+    echo '  echo "export PATH=\\$SEISCOMP_ROOT/bin:\\$PATH" >> /home/${VNC_USER}/.bashrc' >> /usr/local/bin/start-novnc.sh && \
+    echo '  echo "export LD_LIBRARY_PATH=\\$SEISCOMP_ROOT/lib:\\${LD_LIBRARY_PATH:-}" >> /home/${VNC_USER}/.bashrc' >> /usr/local/bin/start-novnc.sh && \
+    echo '  echo "export XDG_RUNTIME_DIR=/tmp/runtime-${VNC_USER}" >> /home/${VNC_USER}/.bashrc' >> /usr/local/bin/start-novnc.sh && \
+    echo '  # Also set LD_LIBRARY_PATH in .profile for non-interactive shells' >> /usr/local/bin/start-novnc.sh && \
+    echo '  echo "export SEISCOMP_ROOT=/opt/seiscomp" >> /home/${VNC_USER}/.profile' >> /usr/local/bin/start-novnc.sh && \
+    echo '  echo "export PATH=\\$SEISCOMP_ROOT/bin:\\$PATH" >> /home/${VNC_USER}/.profile' >> /usr/local/bin/start-novnc.sh && \
+    echo '  echo "export LD_LIBRARY_PATH=\\$SEISCOMP_ROOT/lib:\\${LD_LIBRARY_PATH:-}" >> /home/${VNC_USER}/.profile' >> /usr/local/bin/start-novnc.sh && \
+    echo '  # Create wrapper scripts for SeisComP GUI applications to ensure LD_LIBRARY_PATH is set' >> /usr/local/bin/start-novnc.sh && \
+    echo '  mkdir -p /home/${VNC_USER}/bin' >> /usr/local/bin/start-novnc.sh && \
+    echo '  cat > /home/${VNC_USER}/bin/scolv <<EOF' >> /usr/local/bin/start-novnc.sh && \
+    echo '#!/bin/bash' >> /usr/local/bin/start-novnc.sh && \
+    echo 'export SEISCOMP_ROOT=/opt/seiscomp' >> /usr/local/bin/start-novnc.sh && \
+    echo 'export PATH=/opt/seiscomp/bin:$PATH' >> /usr/local/bin/start-novnc.sh && \
+    echo 'export LD_LIBRARY_PATH=/opt/seiscomp/lib:$LD_LIBRARY_PATH' >> /usr/local/bin/start-novnc.sh && \
+    echo 'export DISPLAY=:1' >> /usr/local/bin/start-novnc.sh && \
+    echo 'exec /opt/seiscomp/bin/scolv "$@"' >> /usr/local/bin/start-novnc.sh && \
+    echo 'EOF' >> /usr/local/bin/start-novnc.sh && \
+    echo '  chmod +x /home/${VNC_USER}/bin/scolv' >> /usr/local/bin/start-novnc.sh && \
+    echo '  chown ${VNC_USER}:${VNC_USER} /home/${VNC_USER}/bin/scolv' >> /usr/local/bin/start-novnc.sh && \
+    echo '  # Add user bin to PATH' >> /usr/local/bin/start-novnc.sh && \
+    echo '  echo "export PATH=\\$HOME/bin:\\$PATH" >> /home/${VNC_USER}/.bashrc' >> /usr/local/bin/start-novnc.sh && \
+    echo '  echo "export PATH=\\$HOME/bin:\\$PATH" >> /home/${VNC_USER}/.profile' >> /usr/local/bin/start-novnc.sh && \
+    echo '  mkdir -p /tmp/runtime-${VNC_USER} && chown -R ${VNC_USER}:${VNC_USER} /tmp/runtime-${VNC_USER} && chmod 700 /tmp/runtime-${VNC_USER} 2>/dev/null || true' >> /usr/local/bin/start-novnc.sh && \
     echo '  # Generate GUI module config files from environment variables' >> /usr/local/bin/start-novnc.sh && \
     echo '  MESSAGING_HOST=${SC7_MESSAGING_HOST:-scmaster}' >> /usr/local/bin/start-novnc.sh && \
     echo '  MESSAGING_QUEUE=${SC7_MESSAGING_QUEUE:-production}' >> /usr/local/bin/start-novnc.sh && \

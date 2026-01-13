@@ -1,7 +1,8 @@
 # Use the base image with SeisComP pre-installed
 # IMPORTANT: Build the base image first with: docker-compose build base
+# Use --platform to ensure we use the local image, not pull from Docker Hub
 ARG BASE_IMAGE=seiscomp-base:latest
-FROM ${BASE_IMAGE}
+FROM --platform=linux/amd64 ${BASE_IMAGE}
 
 WORKDIR /opt/seiscomp
 

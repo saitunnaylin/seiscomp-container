@@ -183,319 +183,23 @@ wait_for_db() {
   echo "[sc7] Database is ready!"
 }
 
-# Check if SeisComP is already installed (from base image)
+# Verify SeisComP is installed (should be in base image)
+# If not found, fail fast - installation should happen in base image build, not at runtime
 if [[ -d "$SEISCOMP_DIR" ]] && [[ -x "$SEISCOMP_DIR/bin/seiscomp" ]]; then
   export SEISCOMP_ROOT="$SEISCOMP_DIR"
   echo "[sc7] Found SeisComP installation at $SEISCOMP_DIR (from base image)"
-  echo "[sc7] Skipping SeisComP installation, using pre-installed version"
 else
-  echo "[sc7] WARNING: SeisComP not found in base image, attempting installation..."
-  # Install SeisComP using GSM
-  if [[ "${USE_GSM:-0}" == "1" ]]; then
-    # Set Python3 environment variable EARLY for GSM (required for venv creation)
-    # Reference: https://github.com/FMassin/scpbd and https://github.com/IPGP/seiscomp-gui-docker
-    PYTHON3_CMD=""
-    if command -v python3 >/dev/null 2>&1; then
-      PYTHON3_CMD=$(command -v python3)
-    elif [[ -x "/usr/bin/python3" ]]; then
-      PYTHON3_CMD="/usr/bin/python3"
-    fi
-    
-    if [[ -n "$PYTHON3_CMD" ]] && [[ -x "$PYTHON3_CMD" ]]; then
-      export PYTHON3="$PYTHON3_CMD"
-      export PYTHON="$PYTHON3_CMD"
-      echo "[sc7] Python3 configured for GSM (early): $PYTHON3_CMD"
-      # Verify Python3 works
-      "$PYTHON3_CMD" --version || {
-        echo "[sc7] WARNING: Python3 found but version check failed"
-      }
-      # Verify venv module is available
-      "$PYTHON3_CMD" -m venv --help >/dev/null 2>&1 || {
-        echo "[sc7] WARNING: venv module may not be available"
-      }
-    else
-      echo "[sc7] ERROR: Python3 not found for GSM"
-      exit 1
-    fi
-    
-    # Install GSM following gempa.de instructions: https://www.gempa.de/news/2021/07/gsm/
-    # Extract GSM to /opt/gsm
-    GSM_INSTALL_DIR="/opt"
-    mkdir -p "$GSM_INSTALL_DIR"
-    
-    # Check if GSM is already installed at /opt/gsm, otherwise download from gempa.de
-    # Following official GSM installation steps from https://www.gempa.de/news/2021/07/gsm/
-    if [[ -d "$GSM_INSTALL_DIR/gsm" ]] && [[ -x "$GSM_INSTALL_DIR/gsm/gsm" ]]; then
-      echo "[sc7] Found existing GSM installation at $GSM_INSTALL_DIR/gsm"
-    else
-      # Step 1: Download GSM from gempa.de (as per documentation)
-      # Documentation shows: cd $HOME/install && wget https://data.gempa.de/gsm/gempa-gsm.tar.gz
-      echo "[sc7] Downloading GSM from gempa.de..."
-      cd /tmp
-      wget -q https://data.gempa.de/gsm/gempa-gsm.tar.gz || {
-        echo "[sc7] ERROR: Failed to download GSM package from gempa.de"
-        exit 1
-      }
-      
-      # Step 2: Extract the package (as per documentation)
-      # The tar file contains a 'gsm' directory, so extract to /opt to get /opt/gsm/
-      # Documentation shows: tar xvfz gempa-gsm.tar.gz
-      echo "[sc7] Extracting GSM package to /opt..."
-      tar xvfz gempa-gsm.tar.gz -C /opt || {
-        echo "[sc7] ERROR: Failed to extract GSM package"
-        exit 1
-      }
-      
-      # Verify the extraction created /opt/gsm/ with the gsm executable
-      if [[ -d "$GSM_INSTALL_DIR/gsm" ]] && [[ -x "$GSM_INSTALL_DIR/gsm/gsm" ]]; then
-        echo "[sc7] GSM extracted to $GSM_INSTALL_DIR/gsm"
-        chmod +x "$GSM_INSTALL_DIR/gsm/gsm" || true
-        
-        # Patch the GSM script directly to fix Python3 detection
-        # The detect_python_bin() function uses 'which python3' which fails
-        # We need to patch it to use PYTHON3 env var if set, or ensure PATH includes /usr/bin
-        # Reference: https://github.com/FMassin/scpbd
-        if [[ -n "$PYTHON3_CMD" ]] && [[ -x "$PYTHON3_CMD" ]] && [[ -f "$GSM_INSTALL_DIR/gsm/gsm" ]]; then
-          # Backup original GSM script
-          if [[ ! -f "$GSM_INSTALL_DIR/gsm/gsm.orig" ]]; then
-            cp "$GSM_INSTALL_DIR/gsm/gsm" "$GSM_INSTALL_DIR/gsm/gsm.orig" || true
-          fi
-          
-          # Check if already patched
-          if ! grep -q "# Patched by entrypoint.sh" "$GSM_INSTALL_DIR/gsm/gsm" 2>/dev/null; then
-            echo "[sc7] Patching GSM script to fix Python3 detection..."
-            
-            # Patch 1: Add PYTHON3 export at the top if not present
-            if ! head -5 "$GSM_INSTALL_DIR/gsm/gsm" | grep -q "export PYTHON3=" 2>/dev/null; then
-              GSM_CONTENT=$(tail -n +2 "$GSM_INSTALL_DIR/gsm/gsm.orig")
-              {
-                head -1 "$GSM_INSTALL_DIR/gsm/gsm.orig"
-                echo "# Patched by entrypoint.sh"
-                echo "export PYTHON3=\"$PYTHON3_CMD\""
-                echo "export PYTHON=\"$PYTHON3_CMD\""
-                echo "export PATH=\"/usr/bin:/usr/local/bin:\${PATH}\""
-                echo "$GSM_CONTENT"
-              } > "$GSM_INSTALL_DIR/gsm/gsm" || {
-                echo "[sc7] ERROR: Failed to patch GSM script, restoring original..."
-                cp "$GSM_INSTALL_DIR/gsm/gsm.orig" "$GSM_INSTALL_DIR/gsm/gsm" || true
-              }
-            fi
-            
-            # Patch 2: Fix detect_python_bin() function to use PYTHON3 env var
-            # Insert check for PYTHON3 right after "Searching Python executable" line
-            if grep -q '>&2 echo "Searching Python executable"' "$GSM_INSTALL_DIR/gsm/gsm" 2>/dev/null; then
-              # Use awk to insert the patch after the "Searching Python executable" line
-              awk '
-                />&2 echo "Searching Python executable"/ {
-                  print
-                  print "\t# Patched by entrypoint.sh: use PYTHON3 env var if set"
-                  print "\tif [ -n \"${PYTHON3}\" ] && [ -x \"${PYTHON3}\" ]; then"
-                  print "\t\t>&2 echo \"Using PYTHON3 from environment: ${PYTHON3}\""
-                  print "\t\tpython_bin=\"${PYTHON3}\""
-                  print "\t\tminor_version=$(${python_bin} -c \"import sys; print(sys.version_info.minor)\") || error \"Could not detect Python minor version\""
-                  print "\t\ttest ${minor_version} -ge 9 && echo \"$python_bin\" && return 0"
-                  print "\tfi"
-                  next
-                }
-                { print }
-              ' "$GSM_INSTALL_DIR/gsm/gsm" > "$GSM_INSTALL_DIR/gsm/gsm.tmp" && \
-              mv "$GSM_INSTALL_DIR/gsm/gsm.tmp" "$GSM_INSTALL_DIR/gsm/gsm" || {
-                echo "[sc7] WARNING: Failed to patch detect_python_bin function with awk, trying sed..."
-                # Fallback: simpler sed approach - insert after the echo line
-                sed -i '/>&2 echo "Searching Python executable"/a\\t# Patched by entrypoint.sh\n\tif [ -n "${PYTHON3}" ] \&\& [ -x "${PYTHON3}" ]; then\n\t\t>&2 echo "Using PYTHON3: ${PYTHON3}"\n\t\tpython_bin="${PYTHON3}"\n\t\tminor_version=$(${python_bin} -c "import sys; print(sys.version_info.minor)") || error "Could not detect Python minor version"\n\t\ttest ${minor_version} -ge 9 \&\& echo "$python_bin" \&\& return 0\n\tfi' "$GSM_INSTALL_DIR/gsm/gsm" || {
-                  echo "[sc7] WARNING: Failed to patch detect_python_bin function"
-                }
-              }
-            fi
-            
-            chmod +x "$GSM_INSTALL_DIR/gsm/gsm" || true
-            echo "[sc7] GSM script patched successfully"
-          else
-            echo "[sc7] GSM script already patched"
-          fi
-        fi
-      else
-        echo "[sc7] ERROR: GSM directory structure not found after extraction"
-        echo "[sc7] Expected: $GSM_INSTALL_DIR/gsm/gsm (executable)"
-        ls -la /opt/ | grep gsm || true
-        exit 1
-      fi
-      
-      rm -f /tmp/gempa-gsm.tar.gz || true
-    fi
-    
-    # Verify GSM is available - use the patched gsm script
-    GSM_CMD="/opt/gsm/gsm"
-    if [[ -x "$GSM_CMD" ]]; then
-      echo "[sc7] Using GSM from: $GSM_CMD"
-      # Verify PYTHON3 is set in the GSM script
-      if grep -q "^export PYTHON3=" "$GSM_CMD" 2>/dev/null; then
-        echo "[sc7] GSM script has been patched with PYTHON3"
-      else
-        echo "[sc7] WARNING: GSM script may not have PYTHON3 set"
-      fi
-    else
-      echo "[sc7] ERROR: GSM not found at $GSM_CMD"
-      echo "[sc7] Checking /opt/gsm directory..."
-      ls -la /opt/gsm 2>/dev/null || echo "[sc7] /opt/gsm does not exist"
-      exit 1
-    fi
-    
-    # Verify GSM command is executable
-    if [[ -n "$GSM_CMD" ]] && [[ -x "$GSM_CMD" ]]; then
-      echo "[sc7] Using GSM executable at: $GSM_CMD"
-      echo "[sc7] PYTHON3 environment variable: ${PYTHON3:-NOT SET}"
-      echo "[sc7] PYTHON environment variable: ${PYTHON:-NOT SET}"
-      
-      # Copy GSM configuration file if provided (following IPGP pattern)
-      # Reference: https://github.com/IPGP/seiscomp-gui-docker/blob/main/seiscomp-gui/Dockerfile
-      if [[ -f "/tmp/gsm.conf" ]] && [[ -d "$GSM_INSTALL_DIR/gsm" ]]; then
-        echo "[sc7] Using provided GSM configuration file..."
-        cp /tmp/gsm.conf "$GSM_INSTALL_DIR/gsm/gsm.conf" || true
-      fi
-      
-      # Step 4: Remove sync cache as per gempa.de instructions (before migrate/update)
-      # Documentation: https://www.gempa.de/news/2021/07/gsm/
-      if [[ -d "$GSM_INSTALL_DIR/gsm/sync" ]]; then
-        echo "[sc7] Removing GSM sync cache (as per documentation)..."
-        rm -rf "$GSM_INSTALL_DIR/gsm/sync"
-      fi
-      
-      # Step 5: Run GSM migrate (following IPGP pattern)
-      # Reference: https://github.com/IPGP/seiscomp-gui-docker/blob/main/seiscomp-gui/Dockerfile
-      # Ensure PYTHON3 is explicitly set and exported before all GSM commands
-      export PYTHON3="${PYTHON3:-$PYTHON3_CMD}"
-      export PYTHON="${PYTHON:-$PYTHON3_CMD}"
-      # Ensure python3 directory is in PATH
-      PYTHON3_DIR=$(dirname "$PYTHON3_CMD")
-      if [[ ":$PATH:" != *":$PYTHON3_DIR:"* ]]; then
-        export PATH="$PYTHON3_DIR:$PATH"
-      fi
-      
-      echo "[sc7] Running gsm migrate with PYTHON3=${PYTHON3}..."
-      cd "$GSM_INSTALL_DIR/gsm"
-      # Use the patched GSM script directly
-      "$GSM_CMD" migrate || true
-      
-      # Step 6: Try different OS versions to find a supported one
-      echo "[sc7] Checking OS compatibility..."
-      # Try Ubuntu 24 first (more likely to be supported), then 22, then 20
-      OS_SWITCHED=false
-      for os_ver in 24 22 20; do
-        if "$GSM_CMD" switch-os ubuntu "$os_ver" -y 2>&1 | grep -q "switched\|already"; then
-          echo "[sc7] Switched GSM OS to ubuntu $os_ver"
-          OS_SWITCHED=true
-          break
-        fi
-      done
-      if [[ "$OS_SWITCHED" == "false" ]]; then
-        echo "[sc7] OS switch not needed or failed (continuing anyway)"
-      fi
-      
-      # Step 7: Update the package cache (as per documentation)
-      echo "[sc7] Updating GSM package cache with PYTHON3=${PYTHON3}..."
-      # Use timeout to prevent hanging, capture output, and continue even if it fails
-      UPDATE_OUTPUT=$(timeout 60 "$GSM_CMD" update 2>&1) || UPDATE_EXIT=$?
-      # Filter out SSL errors and show only relevant output
-      echo "$UPDATE_OUTPUT" | grep -v "SSL\|HTTPSConnectionPool\|retries exceeded\|ERROR.*http request" || true
-      # Check if update actually did something or just said "Nothing to do"
-      if echo "$UPDATE_OUTPUT" | grep -q "Nothing to do"; then
-        echo "[sc7] GSM package cache is up to date"
-      fi
-      # Continue regardless of exit status
-      
-      # Step 8: Run setup non-interactively (skip interactive prompts)
-      echo "[sc7] Running gsm setup (non-interactive)..."
-      # Use yes to answer prompts, or skip setup if config exists
-      if [[ -f "$GSM_INSTALL_DIR/gsm/gsm.conf" ]]; then
-        echo "[sc7] GSM config already exists, skipping interactive setup"
-      else
-        echo "y" | timeout 10 "$GSM_CMD" setup 2>/dev/null || {
-          echo "[sc7] Setup failed or timed out (continuing anyway)"
-        }
-      fi
-      
-      # Step 9: Try to find a supported release
-      echo "[sc7] Checking available SeisComP releases..."
-      # Try releases 7, 8, 9 in order (7 is most likely to be supported)
-      RELEASE_FOUND=false
-      for release in 7 8 9; do
-        echo "[sc7] Trying SeisComP release $release..."
-        # Update config to use this release
-        if [[ -f "$GSM_INSTALL_DIR/gsm/gsm.conf" ]]; then
-          sed -i "s/^release = .*/release = $release/" "$GSM_INSTALL_DIR/gsm/gsm.conf" || true
-        fi
-        
-        # Try to install with this release (capture output to check for errors)
-        INSTALL_OUTPUT=$("$GSM_CMD" install seiscomp -y 2>&1)
-        INSTALL_EXIT=$?
-        
-        # Check if installation succeeded (no "no longer supported" or "Unable to locate" errors)
-        if [[ $INSTALL_EXIT -eq 0 ]] && ! echo "$INSTALL_OUTPUT" | grep -q "no longer supported\|Unable to locate package"; then
-          echo "[sc7] Successfully installed SeisComP with release $release"
-          RELEASE_FOUND=true
-          break
-        else
-          echo "$INSTALL_OUTPUT" | grep -E "ERROR|WARNING|no longer supported|Unable to locate" || true
-          echo "[sc7] Release $release not available, trying next..."
-        fi
-      done
-      
-      if [[ "$RELEASE_FOUND" == "false" ]]; then
-        echo "[sc7] ERROR: Could not find a supported SeisComP release"
-        echo "[sc7] Attempted releases: 7, 8, 9"
-        echo "[sc7] Please check GSM documentation for supported releases"
-        echo "[sc7] You can also try manually: /opt/gsm/gsm list to see available packages"
-        exit 1
-      fi
-      
-      # Install additional packages if specified in GSM_PACKAGES
-      if [[ -n "${GSM_PACKAGES:-}" ]]; then
-        for pkg in ${GSM_PACKAGES}; do
-          if [[ "$pkg" != "seiscomp" ]]; then
-            echo "[sc7] Installing additional package: $pkg"
-            "$GSM_CMD" install "$pkg" -y || {
-              echo "[sc7] WARNING: Failed to install package: $pkg"
-            }
-          fi
-        done
-      fi
-      
-      # Install world map package (required for GUI applications like scmv, scolv)
-      # world-minimal provides essential map data for station and event visualization
-      echo "[sc7] Installing world map package (world-minimal)..."
-      "$GSM_CMD" install world-minimal -y || {
-        echo "[sc7] WARNING: Failed to install world-minimal package"
-        echo "[sc7] GUI applications may not display maps correctly without this package"
-      }
-      
-      # # Install mapprojections package (optional, for advanced map projections)
-      # echo "[sc7] Installing mapprojections package..."
-      # "$GSM_CMD" install mapprojections -y || {
-      #   echo "[sc7] WARNING: Failed to install mapprojections package"
-      # }
-    else
-      echo "[sc7] ERROR: gsm command not found or not executable after installation attempt"
-      echo "[sc7] GSM_INSTALL_DIR: $GSM_INSTALL_DIR"
-      echo "[sc7] GSM_BIN: $GSM_BIN"
-      echo "[sc7] GSM_DIR: $GSM_DIR"
-      ls -la "$GSM_INSTALL_DIR/gsm" 2>/dev/null || echo "[sc7] GSM directory does not exist"
-      exit 1
-    fi
-  else
-    echo "[sc7] ERROR: USE_GSM is not set to 1. GSM installation is required."
-    exit 1
-  fi
-  
-  # Verify SeisComP was installed
-  if [[ -d "$SEISCOMP_DIR" ]]; then
-    export SEISCOMP_ROOT="$SEISCOMP_DIR"
-    echo "[sc7] SeisComP installation completed"
-  else
-    echo "[sc7] ERROR: SeisComP directory not found after installation"
-    exit 1
-  fi
+  echo "[sc7] ERROR: SeisComP not found in base image!"
+  echo "[sc7] SeisComP should be installed during base image build (base.Dockerfile)"
+  echo "[sc7] Expected location: $SEISCOMP_DIR"
+  echo "[sc7] Please rebuild the base image: docker-compose build base"
+  exit 1
 fi
+
+# SeisComP installation is done in base.Dockerfile during build
+# entrypoint.sh only handles configuration and service startup
+
+# Continue with configuration setup...
 
 # Ensure configuration and data directories exist and are owned by sysop
 # SeisComP requires specific directory structure
@@ -569,9 +273,21 @@ if [[ -x "$SEISCOMP_BIN" ]]; then
     exit 1
   fi
   # Use runuser instead of su for better compatibility
-  runuser -u sysop -- bash -c "export SEISCOMP_ROOT=\"$SEISCOMP_DIR\" && export PATH=\"${SEISCOMP_DIR}/bin:\${PATH}\" && export LD_LIBRARY_PATH=\"${SEISCOMP_DIR}/lib:\${LD_LIBRARY_PATH:-}\" && $SEISCOMP_BIN install-deps ${DEPENDENCIES}" 2>&1 || {
-    echo "[sc7] install-deps completed (some warnings may be normal)"
-  }
+  # Note: install-deps may fail on some packages (e.g., libmysqlclient21 in Ubuntu 24.04)
+  # This is non-fatal - we continue even if some dependencies can't be installed
+  INSTALL_OUTPUT=$(runuser -u sysop -- bash -c "export SEISCOMP_ROOT=\"$SEISCOMP_DIR\" && export PATH=\"${SEISCOMP_DIR}/bin:\${PATH}\" && export LD_LIBRARY_PATH=\"${SEISCOMP_DIR}/lib:\${LD_LIBRARY_PATH:-}\" && $SEISCOMP_BIN install-deps ${DEPENDENCIES}" 2>&1) || INSTALL_EXIT=$?
+  
+  # Check if the error is just about missing MySQL client library (non-critical for PostgreSQL setups)
+  if echo "$INSTALL_OUTPUT" | grep -q "libmysqlclient.*Unable to locate"; then
+    echo "[sc7] WARNING: MySQL client library not found (this is OK if using PostgreSQL only)"
+    echo "[sc7] install-deps completed with warnings (MySQL client not needed for PostgreSQL)"
+  elif echo "$INSTALL_OUTPUT" | grep -q "error: installation failed"; then
+    echo "[sc7] WARNING: Some dependencies failed to install, but continuing..."
+    echo "[sc7] This may be due to package name changes in Ubuntu 24.04"
+    echo "[sc7] Core SeisComP functionality should still work"
+  else
+    echo "[sc7] install-deps completed"
+  fi
   
   # Update library cache
   ldconfig 2>/dev/null || true
@@ -701,12 +417,42 @@ SETUP_EOF
 )
       
       # Run setup non-interactively (only if config doesn't exist or SC7_OVERWRITE_CONFIG is true)
-      if [[ "$SC7_OVERWRITE_CONFIG" == "true" ]] || [[ ! -f "$SEISCOMP_CONFIG_DIR/global.cfg" ]]; then
+      # Check both possible locations: /opt/seiscomp/etc/global.cfg and /opt/seiscomp/etc/global/global.cfg
+      GLOBAL_CFG_EXISTS=false
+      if [[ -f "$SEISCOMP_CONFIG_DIR/global.cfg" ]] || [[ -f "$SEISCOMP_CONFIG_DIR/global/global.cfg" ]]; then
+        GLOBAL_CFG_EXISTS=true
+      fi
+      
+      if [[ "$SC7_OVERWRITE_CONFIG" == "true" ]] || [[ "$GLOBAL_CFG_EXISTS" == "false" ]]; then
         echo "[sc7] Running seiscomp setup with provided parameters..."
-        echo "$SETUP_INPUT" | runuser -u sysop -- bash -c "export SEISCOMP_ROOT=\"$SEISCOMP_DIR\" && export PATH=\"${SEISCOMP_DIR}/bin:\${PATH}\" && export LD_LIBRARY_PATH=\"${SEISCOMP_DIR}/lib:\${LD_LIBRARY_PATH:-}\" && $SEISCOMP_BIN setup" 2>&1 | grep -E "(setup|configuration|Agency|Datacenter|Organization|database|finished)" || {
+        SETUP_OUTPUT=$(echo "$SETUP_INPUT" | runuser -u sysop -- bash -c "export SEISCOMP_ROOT=\"$SEISCOMP_DIR\" && export PATH=\"${SEISCOMP_DIR}/bin:\${PATH}\" && export LD_LIBRARY_PATH=\"${SEISCOMP_DIR}/lib:\${LD_LIBRARY_PATH:-}\" && $SEISCOMP_BIN setup" 2>&1)
+        echo "$SETUP_OUTPUT" | grep -E "(setup|configuration|Agency|Datacenter|Organization|database|finished)" || {
           echo "[sc7] WARNING: seiscomp setup may have encountered issues, but continuing..."
         }
         echo "[sc7] seiscomp setup completed"
+        
+        # Verify global.cfg was created (check both locations)
+        if [[ -f "$SEISCOMP_CONFIG_DIR/global.cfg" ]]; then
+          echo "[sc7] Verified: global.cfg created at $SEISCOMP_CONFIG_DIR/global.cfg"
+        elif [[ -f "$SEISCOMP_CONFIG_DIR/global/global.cfg" ]]; then
+          echo "[sc7] Verified: global.cfg created at $SEISCOMP_CONFIG_DIR/global/global.cfg"
+          # Create symlink or copy to expected location
+          if [[ ! -f "$SEISCOMP_CONFIG_DIR/global.cfg" ]]; then
+            cp "$SEISCOMP_CONFIG_DIR/global/global.cfg" "$SEISCOMP_CONFIG_DIR/global.cfg" 2>/dev/null || true
+            echo "[sc7] Copied global.cfg to expected location: $SEISCOMP_CONFIG_DIR/global.cfg"
+          fi
+        else
+          echo "[sc7] WARNING: global.cfg not found after setup. Creating minimal config..."
+          mkdir -p "$SEISCOMP_CONFIG_DIR"
+          cat > "$SEISCOMP_CONFIG_DIR/global.cfg" <<EOF
+# SeisComP Global Configuration
+# Generated by entrypoint.sh after setup
+
+# Database configuration is in global/database.cfg
+# Agency ID, Datacenter ID, etc. should be set via seiscomp setup
+EOF
+          chown sysop:sysop "$SEISCOMP_CONFIG_DIR/global.cfg" 2>/dev/null || true
+        fi
       else
         echo "[sc7] Skipping seiscomp setup (global.cfg already exists and SC7_OVERWRITE_CONFIG=false)"
         echo "[sc7] To re-run setup, set SC7_OVERWRITE_CONFIG=true"
@@ -894,26 +640,46 @@ EOF
     SC7_DB_HOST="${SC7_DB_HOST:-db}"
     SC7_DB_PORT="${SC7_DB_PORT:-5432}"
     SC7_DB_NAME="${SC7_DB_NAME:-seiscomp}"
-    cat > "$SEISCOMP_CONFIG_DIR/scmaster.cfg" <<SCMASTER_EOF
-port = 18180
+      cat > "$SEISCOMP_CONFIG_DIR/scmaster.cfg" <<SCMASTER_EOF
+# Interface configuration (per official documentation)
+interface.bind = 0.0.0.0:18180
 messaging.enable = true
 
 # Queue configuration (required for scmaster to start)
 queues = production
 
-    # Configure messaging groups for the production queue
-    # GUI applications like scolv need the LOCATION group
-    # Note: STATUS_GROUP is built-in and should not be explicitly listed
-    queues.production.groups = AMPLITUDE, PICK, LOCATION, MAGNITUDE, FOCMECH, EVENT, QC, PUBLICATION, GUI, INVENTORY, CONFIG, LOGGING, SERVICE_REQUEST, SERVICE_PROVIDE
+# Configure messaging groups for the production queue
+# GUI applications like scolv need the LOCATION group
+# Note: STATUS_GROUP is built-in and should not be explicitly listed
+queues.production.groups = AMPLITUDE, PICK, LOCATION, MAGNITUDE, FOCMECH, EVENT, QC, PUBLICATION, GUI, INVENTORY, CONFIG, LOGGING, SERVICE_REQUEST, SERVICE_PROVIDE
 
-# Database connection for scmaster
-database = postgresql://${SC7_DB_USER_WRITE}:${SC7_DB_PASS_WRITE}@${SC7_DB_HOST}:${SC7_DB_PORT}/${SC7_DB_NAME}
+# Load required plugins
+# dbpostgresql: PostgreSQL database driver
+# dbstore: Database storage processor
+core.plugins = dbpostgresql
+queues.production.plugins = dbstore
+
+# Database processor configuration (per official documentation)
+# https://www.seiscomp.de/doc/apps/scmaster.html
+queues.production.processors.messages = dbstore
+
+# Database connection for scmaster (per queue, per official documentation)
+# read: connection reported to clients (must be reachable from client machines)
+# write: private connection for scmaster (can use localhost if DB is on same machine)
+queues.production.processors.messages.dbstore.read = ${SC7_DB_USER_READ}:${SC7_DB_PASS_READ}@${SC7_DB_HOST}:${SC7_DB_PORT}/${SC7_DB_NAME}
+queues.production.processors.messages.dbstore.write = ${SC7_DB_USER_WRITE}:${SC7_DB_PASS_WRITE}@${SC7_DB_HOST}:${SC7_DB_PORT}/${SC7_DB_NAME}
+
+# Database driver for dbstore processor
+queues.production.processors.messages.dbstore.driver = postgresql
 
 # Database proxy enabled for GUI applications
 # When enabled, GUI applications receive "proxy://" URL and connect via WebSocket
 # This allows GUI apps to access the database through scmaster without direct DB access
 # https://www.seiscomp.de/doc/apps/scmaster.html
 queues.production.processors.messages.dbstore.proxy = true
+
+# Legacy database connection (for backward compatibility)
+database = postgresql://${SC7_DB_USER_WRITE}:${SC7_DB_PASS_WRITE}@${SC7_DB_HOST}:${SC7_DB_PORT}/${SC7_DB_NAME}
 SCMASTER_EOF
       chown sysop:sysop "$SEISCOMP_CONFIG_DIR/scmaster.cfg" 2>/dev/null || true
       

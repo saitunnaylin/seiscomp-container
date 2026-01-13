@@ -20,6 +20,7 @@ seiscomp-container/
 ├── base.Dockerfile          # Base image with SeisComP
 ├── novnc.Dockerfile         # GUI container image
 ├── entrypoint.sh            # Container startup script
+├── init-db.sh               # Database initialization script
 ├── install-seiscomp.sh      # SeisComP installation script
 ├── build.sh                 # Build automation script
 │
@@ -35,7 +36,7 @@ seiscomp-container/
 │
 ├── db/                      # Database files
 │   ├── data/                # PostgreSQL data (gitignored)
-│   └── init-db.sh/          # Database initialization
+│   └── (data files)         # Database data files
 │
 ├── data/                    # SeisComP data directory
 │

@@ -26,7 +26,7 @@ services:
       SC7_DB_PASS_WRITE: seiscomp_rw
     volumes:
       - ./db/data:/var/lib/postgresql/data
-      - ./db/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+      - ./init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
     ports:
       - "5433:5432"
     restart: unless-stopped
@@ -36,17 +36,32 @@ services:
       timeout: 5s
       retries: 5
 
-  scmaster:
+  # Single service image - all SeisComP services use this same image
+  # Only the SC7_SERVICE environment variable differs between services
+  seiscomp-service:
     build:
       context: .
       dockerfile: Dockerfile
       args:
         BASE_IMAGE: seiscomp-base:latest
-    image: seiscomp-scmaster:latest
+      # Ensure we use the local image, not pull from Docker Hub
+      pull: false
+    image: seiscomp-service:latest
+    platform: linux/amd64
+    # This service definition is only for building the image
+    # Individual services below reference this image
+    depends_on:
+      base:
+        condition: service_started
+    command: ["/bin/sh", "-c", "exit 0"]
+    restart: "no"
+
+  scmaster:
+    image: seiscomp-service:latest
     container_name: seiscomp-scmaster
     platform: linux/amd64
     depends_on:
-      base:
+      seiscomp-service:
         condition: service_started
       db:
         condition: service_healthy
@@ -84,16 +99,11 @@ services:
       start_period: 120s
 
   scautopick:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        BASE_IMAGE: seiscomp-base:latest
-    image: seiscomp-scautopick:latest
+    image: seiscomp-service:latest
     container_name: seiscomp-scautopick
     platform: linux/amd64
     depends_on:
-      base:
+      seiscomp-service:
         condition: service_started
       scmaster:
         condition: service_healthy
@@ -117,16 +127,11 @@ services:
     restart: unless-stopped
 
   scevent:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        BASE_IMAGE: seiscomp-base:latest
-    image: seiscomp-scevent:latest
+    image: seiscomp-service:latest
     container_name: seiscomp-scevent
     platform: linux/amd64
     depends_on:
-      base:
+      seiscomp-service:
         condition: service_started
       scmaster:
         condition: service_healthy
@@ -150,16 +155,11 @@ services:
     restart: unless-stopped
 
   scwfparam:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        BASE_IMAGE: seiscomp-base:latest
-    image: seiscomp-scwfparam:latest
+    image: seiscomp-service:latest
     container_name: seiscomp-scwfparam
     platform: linux/amd64
     depends_on:
-      base:
+      seiscomp-service:
         condition: service_started
       scmaster:
         condition: service_healthy
@@ -183,16 +183,11 @@ services:
     restart: unless-stopped
 
   scmag:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        BASE_IMAGE: seiscomp-base:latest
-    image: seiscomp-scmag:latest
+    image: seiscomp-service:latest
     container_name: seiscomp-scmag
     platform: linux/amd64
     depends_on:
-      base:
+      seiscomp-service:
         condition: service_started
       scmaster:
         condition: service_healthy
@@ -216,16 +211,11 @@ services:
     restart: unless-stopped
 
   scamp:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        BASE_IMAGE: seiscomp-base:latest
-    image: seiscomp-scamp:latest
+    image: seiscomp-service:latest
     container_name: seiscomp-scamp
     platform: linux/amd64
     depends_on:
-      base:
+      seiscomp-service:
         condition: service_started
       scmaster:
         condition: service_healthy
@@ -249,16 +239,11 @@ services:
     restart: unless-stopped
 
   scdb:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        BASE_IMAGE: seiscomp-base:latest
-    image: seiscomp-scdb:latest
+    image: seiscomp-service:latest
     container_name: seiscomp-scdb
     platform: linux/amd64
     depends_on:
-      base:
+      seiscomp-service:
         condition: service_started
       scmaster:
         condition: service_healthy
@@ -282,16 +267,11 @@ services:
     restart: unless-stopped
 
   scimport:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        BASE_IMAGE: seiscomp-base:latest
-    image: seiscomp-scimport:latest
+    image: seiscomp-service:latest
     container_name: seiscomp-scimport
     platform: linux/amd64
     depends_on:
-      base:
+      seiscomp-service:
         condition: service_started
       scmaster:
         condition: service_healthy
@@ -323,6 +303,8 @@ services:
     platform: linux/amd64
     depends_on:
       base:
+        condition: service_started
+      seiscomp-service:
         condition: service_started
       db:
         condition: service_healthy
@@ -362,6 +344,73 @@ services:
       # - ${HOME}/seiscomp-gui/nll:/opt/seiscomp/share/nll:ro
     ports:
       - "6080:6080"
+    restart: unless-stopped
+
+  # Base image for AlmaLinux 10 (for RDP GUI)
+  # AlmaLinux 10 (EL10) is required for native RDP support
+  base-almalinux:
+    build:
+      context: .
+      dockerfile: base-almalinux.Dockerfile
+    image: seiscomp-base-almalinux:latest
+    container_name: seiscomp-base-almalinux
+    platform: linux/amd64
+    # This service is only for building the base image
+    command: ["/bin/sh", "-c", "exit 0"]
+    restart: "no"
+
+  # RDP-based GUI container (AlmaLinux 9 with native RDP)
+  # Uses native RDP protocol (port 3389) instead of VNC/WebSocket
+  rdp:
+    build:
+      context: .
+      dockerfile: rdp.Dockerfile
+      args:
+        BASE_IMAGE: seiscomp-base-almalinux:latest
+      # Ensure we use the local image, not pull from Docker Hub
+      pull: false
+    image: seiscomp-rdp:latest
+    container_name: seiscomp-rdp
+    platform: linux/amd64
+    depends_on:
+      base-almalinux:
+        condition: service_started
+      seiscomp-service:
+        condition: service_started
+      db:
+        condition: service_healthy
+      scmaster:
+        condition: service_healthy
+    privileged: true
+    environment:
+      RDP_USER: rdpuser
+      RDP_PASS: rdppass
+      RDP_PORT: 3389
+      SC7_DB_HOST: db
+      SC7_DB_PORT: 5432
+      SC7_DB_USER_READ: seiscomp_ro
+      POSTGRES_USER: seiscomp
+      POSTGRES_PASSWORD: seiscomp
+      SC7_DB_PASS_READ: seiscomp_ro
+      SC7_DB_USER_WRITE: seiscomp_rw
+      SC7_DB_PASS_WRITE: seiscomp_rw
+      SC7_DB_NAME: seiscomp
+      SC7_MESSAGING_HOST: scmaster
+      SC7_MESSAGING_QUEUE: production
+      # Optional: Record stream source for scrttv (waveform data)
+      # Examples:
+      #   SC7_RECORD_STREAM: slink://seedlink.example.com:18000
+      #   SC7_RECORD_STREAM: sdsarchive:///opt/seiscomp/var/lib/archive
+      #   SC7_RECORD_STREAM: file:///path/to/miniseed
+      # Leave empty for database-only mode (no real-time waveforms)
+      SC7_RECORD_STREAM: ${SC7_RECORD_STREAM:-}
+      USE_GSM: "1"
+      GSM_PACKAGES: "seiscomp seiscomp-gui"
+    volumes:
+      - ./config:/opt/seiscomp/etc
+      - ./data:/opt/seiscomp/data
+    ports:
+      - "3389:3389"
     restart: unless-stopped
 
 volumes:

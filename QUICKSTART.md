@@ -19,9 +19,18 @@ You'll need:
 
 **Time**: 10-30 minutes (first time only)
 
+**Important**: On a fresh server, you **must** build the base image first before starting services!
+
 ### 2. Start Services
 
 ```bash
+# For fresh server: Start database first, then scmaster
+docker-compose up -d db
+sleep 15  # Wait for database to initialize
+SC7_OVERWRITE_CONFIG=true docker-compose up -d scmaster
+docker-compose up -d  # Start remaining services
+
+# Or if everything is already set up:
 docker-compose up -d
 ```
 

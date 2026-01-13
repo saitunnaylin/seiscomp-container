@@ -430,6 +430,54 @@ docker-compose logs <service-name>
 - **GSM installation failed**: Check your internet connection and try again
 - **Configuration errors**: Double-check your config files in `./config/` - typos happen to the best of us!
 
+### Initialization Error
+
+If you're getting "Initialization error" (on a new server or after deleting volumes), here's how to fix it:
+
+**For Fresh Server (First Time Setup):**
+```bash
+# 1. Make sure base image is built
+./build.sh
+
+# 2. Verify init-db.sh exists (creates database users)
+ls -la init-db.sh
+
+# 3. Start database first, wait for it to be ready
+docker-compose up -d db
+sleep 15  # Wait for database initialization
+
+# 4. Verify database users were created
+docker-compose exec db psql -U seiscomp -d seiscomp -c "\du"
+
+# 5. Start scmaster with forced initialization
+SC7_OVERWRITE_CONFIG=true docker-compose up -d scmaster
+
+# 6. Check logs to see what's happening
+docker-compose logs -f scmaster
+```
+
+**For After Deleting Volumes:**
+```bash
+# Quick fix: Force re-initialization
+SC7_OVERWRITE_CONFIG=true docker-compose up -d
+
+# Or clean start:
+docker-compose down -v
+rm -rf config/*
+SC7_OVERWRITE_CONFIG=true docker-compose up -d
+```
+
+**Why this happens**: 
+- **Fresh server**: Database needs time to initialize, and config files need to be created
+- **After deleting volumes**: Old config files might still exist, preventing `seiscomp setup` from running
+
+**Diagnostic tip**: Check the logs first to see the actual error:
+```bash
+docker-compose logs scmaster | grep -i "error\|fail\|initialization" | tail -20
+```
+
+See `TROUBLESHOOTING_INIT.md` for detailed troubleshooting steps and diagnostic commands.
+
 ### Database Connection Issues
 
 **Verify database is healthy:**

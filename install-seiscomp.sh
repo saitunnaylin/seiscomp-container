@@ -70,54 +70,38 @@ fi
 
 GSM_CMD="/opt/gsm/gsm"
 
-# Patch GSM script for Python3 detection
+# Patch GSM script to ensure Python3 detection works in containers
+# This is a known issue: GSM's Python3 detection can fail in containerized environments
+# We add PYTHON3 export to ensure it's available
 if [[ -n "$PYTHON3_CMD" ]] && [[ -x "$PYTHON3_CMD" ]] && [[ -f "$GSM_CMD" ]]; then
-  if [[ ! -f "$GSM_INSTALL_DIR/gsm/gsm.orig" ]]; then
-    cp "$GSM_CMD" "$GSM_INSTALL_DIR/gsm/gsm.orig" || true
-  fi
-  
   if ! grep -q "# Patched by install-seiscomp.sh" "$GSM_CMD" 2>/dev/null; then
-    echo "[base] Patching GSM script to fix Python3 detection..."
+    echo "[base] Patching GSM script to ensure Python3 detection..."
     
-    # Patch 1: Add PYTHON3 export at the top
+    # Backup original
+    if [[ ! -f "$GSM_INSTALL_DIR/gsm/gsm.orig" ]]; then
+      cp "$GSM_CMD" "$GSM_INSTALL_DIR/gsm/gsm.orig" || true
+    fi
+    
+    # Simple patch: Add PYTHON3 export at the top
     if ! head -5 "$GSM_CMD" | grep -q "export PYTHON3=" 2>/dev/null; then
       GSM_CONTENT=$(tail -n +2 "$GSM_INSTALL_DIR/gsm/gsm.orig")
       {
         head -1 "$GSM_INSTALL_DIR/gsm/gsm.orig"
-        echo "# Patched by install-seiscomp.sh"
+        echo "# Patched by install-seiscomp.sh - ensures PYTHON3 is set for container environments"
         echo "export PYTHON3=\"$PYTHON3_CMD\""
         echo "export PYTHON=\"$PYTHON3_CMD\""
         echo "export PATH=\"/usr/bin:/usr/local/bin:\${PATH}\""
         echo "$GSM_CONTENT"
       } > "$GSM_CMD" || {
-        echo "[base] ERROR: Failed to patch GSM script"
-        exit 1
-      }
-    fi
-    
-    # Patch 2: Fix detect_python_bin() function
-    if grep -q '>&2 echo "Searching Python executable"' "$GSM_CMD" 2>/dev/null; then
-      awk '
-        />&2 echo "Searching Python executable"/ {
-          print
-          print "\t# Patched by install-seiscomp.sh: use PYTHON3 env var if set"
-          print "\tif [ -n \"${PYTHON3}\" ] && [ -x \"${PYTHON3}\" ]; then"
-          print "\t\t>&2 echo \"Using PYTHON3 from environment: ${PYTHON3}\""
-          print "\t\tpython_bin=\"${PYTHON3}\""
-          print "\t\tminor_version=$(${python_bin} -c \"import sys; print(sys.version_info.minor)\") || error \"Could not detect Python minor version\""
-          print "\t\ttest ${minor_version} -ge 9 && echo \"$python_bin\" && return 0"
-          print "\tfi"
-          next
-        }
-        { print }
-      ' "$GSM_CMD" > "$GSM_CMD.tmp" && \
-      mv "$GSM_CMD.tmp" "$GSM_CMD" || {
-        echo "[base] WARNING: Failed to patch detect_python_bin function"
+        echo "[base] WARNING: Failed to patch GSM script, continuing anyway..."
+        cp "$GSM_INSTALL_DIR/gsm/gsm.orig" "$GSM_CMD" || true
       }
     fi
     
     chmod +x "$GSM_CMD" || true
-    echo "[base] GSM script patched successfully"
+    echo "[base] GSM script patched (PYTHON3 export added)"
+  else
+    echo "[base] GSM script already patched"
   fi
 fi
 
@@ -147,40 +131,65 @@ echo "[base] Step 1: Running gsm migrate..."
   echo "[base] WARNING: gsm migrate failed, continuing anyway..."
 }
 
-# Step 2: Switch OS to ubuntu if needed (should be done before update)
+# Step 2: Switch OS based on config file (should be done before update)
 echo "[base] Step 2: Checking OS compatibility..."
 echo "[base] Current GSM config before OS switch:"
 if [[ -f "$GSM_INSTALL_DIR/gsm/gsm.conf" ]]; then
   grep -E "^os|^os_version" "$GSM_INSTALL_DIR/gsm/gsm.conf" || true
 fi
 
-# Try different OS name formats and version formats
-# GSM might expect different formats: "ubuntu", "debian", or version as "24.04" vs "24"
-# Use || true to prevent script exit on failure
+# Detect OS from config file
+OS_TYPE="ubuntu"
+OS_VERSION="24.04"
+if [[ -f "$GSM_INSTALL_DIR/gsm/gsm.conf" ]]; then
+  OS_TYPE=$(grep "^os = " "$GSM_INSTALL_DIR/gsm/gsm.conf" | cut -d'=' -f2 | tr -d ' ' || echo "ubuntu")
+  OS_VERSION=$(grep "^os_version = " "$GSM_INSTALL_DIR/gsm/gsm.conf" | cut -d'=' -f2 | tr -d ' ' || echo "24.04")
+  echo "[base] Detected OS from config: $OS_TYPE $OS_VERSION"
+fi
+
+# Try different OS name formats and version formats based on detected OS
+# GSM might expect different formats: "ubuntu", "debian", "almalinux", "rhel", "centos"
+# or version as "24.04" vs "24" or "10" vs "10.0"
 OS_SWITCHED=false
-for os_name in ubuntu debian; do
-  for os_ver in "24.04" "24" "22.04" "22" "20.04" "20"; do
-    echo "[base] Attempting to switch GSM OS to $os_name $os_ver..."
-    # Use || true to prevent script exit if command fails
-    SWITCH_OUTPUT=$("$GSM_CMD" switch-os "$os_name" "$os_ver" -y 2>&1) || true
-    SWITCH_EXIT=$?
+
+if [[ "$OS_TYPE" == "ubuntu" ]] || [[ "$OS_TYPE" == "debian" ]]; then
+  # For Ubuntu/Debian, try different version formats
+  for os_ver in "$OS_VERSION" "$(echo "$OS_VERSION" | cut -d'.' -f1)" "$(echo "$OS_VERSION" | cut -d'.' -f1).04"; do
+    echo "[base] Attempting to switch GSM OS to $OS_TYPE $os_ver..."
+    SWITCH_OUTPUT=$("$GSM_CMD" switch-os "$OS_TYPE" "$os_ver" -y 2>&1) || true
     echo "$SWITCH_OUTPUT"
     if echo "$SWITCH_OUTPUT" | grep -q "switched\|already\|current"; then
-      echo "[base] Successfully switched GSM OS to $os_name $os_ver"
+      echo "[base] Successfully switched GSM OS to $OS_TYPE $os_ver"
       OS_SWITCHED=true
-      break 2
-    fi
-    # Check if error indicates unsupported OS
-    if echo "$SWITCH_OUTPUT" | grep -qi "not supported\|invalid\|unknown\|error"; then
-      echo "[base] OS $os_name $os_ver not supported by GSM, trying next..."
-      # Don't break, continue trying other versions
+      break
     fi
   done
-done
+elif [[ "$OS_TYPE" == "almalinux" ]] || [[ "$OS_TYPE" == "rhel" ]] || [[ "$OS_TYPE" == "centos" ]]; then
+  # For RHEL-based systems, try different version formats
+  OS_MAJOR=$(echo "$OS_VERSION" | cut -d'.' -f1)
+  for os_ver in "$OS_VERSION" "$OS_MAJOR" "$OS_MAJOR.0"; do
+    echo "[base] Attempting to switch GSM OS to $OS_TYPE $os_ver..."
+    SWITCH_OUTPUT=$("$GSM_CMD" switch-os "$OS_TYPE" "$os_ver" -y 2>&1) || true
+    echo "$SWITCH_OUTPUT"
+    if echo "$SWITCH_OUTPUT" | grep -q "switched\|already\|current"; then
+      echo "[base] Successfully switched GSM OS to $OS_TYPE $os_ver"
+      OS_SWITCHED=true
+      break
+    fi
+  done
+else
+  # Fallback: try the detected OS as-is
+  echo "[base] Attempting to switch GSM OS to $OS_TYPE $OS_VERSION..."
+  SWITCH_OUTPUT=$("$GSM_CMD" switch-os "$OS_TYPE" "$OS_VERSION" -y 2>&1) || true
+  echo "$SWITCH_OUTPUT"
+  if echo "$SWITCH_OUTPUT" | grep -q "switched\|already\|current"; then
+    echo "[base] Successfully switched GSM OS to $OS_TYPE $OS_VERSION"
+    OS_SWITCHED=true
+  fi
+fi
 
 if [[ "$OS_SWITCHED" == "false" ]]; then
-  echo "[base] WARNING: OS switch failed for all attempted combinations"
-  echo "[base] This might mean GSM doesn't support Ubuntu, or the config is already correct"
+  echo "[base] WARNING: OS switch failed for $OS_TYPE $OS_VERSION"
   echo "[base] Current GSM config after OS switch attempt:"
   if [[ -f "$GSM_INSTALL_DIR/gsm/gsm.conf" ]]; then
     echo "[base] Full GSM config:"
@@ -217,85 +226,43 @@ else
   echo "[base] WARNING: GSM config file not found!"
 fi
 
-RELEASE_FOUND=false
-for release in 7 8 9; do
-  echo "[base] Trying SeisComP release $release..."
-  if [[ -f "$GSM_INSTALL_DIR/gsm/gsm.conf" ]]; then
-    sed -i "s/^release = .*/release = $release/" "$GSM_INSTALL_DIR/gsm/gsm.conf" || true
-    echo "[base] Updated GSM config to release $release"
-  else
-    echo "[base] WARNING: GSM config file not found at $GSM_INSTALL_DIR/gsm/gsm.conf"
-  fi
-  
-  echo "[base] Running: $GSM_CMD install seiscomp -y"
-  # Use || true to prevent script exit on failure, but capture exit code
-  INSTALL_OUTPUT=$("$GSM_CMD" install seiscomp -y 2>&1) || INSTALL_EXIT=$?
-  INSTALL_EXIT=${INSTALL_EXIT:-0}
-  echo "[base] GSM install exit code: $INSTALL_EXIT"
-  
-  # Always show the full output for debugging
-  echo "[base] Full GSM install output:"
-  echo "$INSTALL_OUTPUT"
-  echo "[base] --- End of GSM install output ---"
-  
-  # Check for success - GSM might return 0 even on failure, so check output and verify files
-  if [[ $INSTALL_EXIT -eq 0 ]]; then
-    # Check if there are any critical errors
-    if echo "$INSTALL_OUTPUT" | grep -q "no longer supported\|Unable to locate package\|ERROR.*package\|not compatible\|not available"; then
-      echo "[base] Installation failed for release $release (errors in output)"
-      # Show the specific error
-      echo "$INSTALL_OUTPUT" | grep -E "ERROR|WARNING|no longer supported|Unable to locate|not compatible|not available" || true
-      continue
-    fi
-    
-    # Check if installation actually succeeded by looking for success indicators
-    if echo "$INSTALL_OUTPUT" | grep -qi "installed\|success\|complete\|package.*installed"; then
-      echo "[base] GSM reported success for release $release"
-      # Verify by checking if files were actually created
-      sleep 2  # Give GSM time to complete file operations
-      if [[ -d "$GSM_INSTALL_PATH" ]] || [[ -d "$GSM_INSTALL_PATH/seiscomp" ]] || [[ -d "/opt/seiscomp" ]]; then
-        echo "[base] Installation verified - directory created"
-        RELEASE_FOUND=true
-        break
-      else
-        echo "[base] WARNING: GSM reported success but no directory found, trying next release..."
-        echo "[base] Checked paths: $GSM_INSTALL_PATH, $GSM_INSTALL_PATH/seiscomp, /opt/seiscomp"
-        ls -la /opt/ 2>&1 || true
-      fi
-    else
-      echo "[base] No clear success indicator in output, checking if files exist..."
-      # Even without success message, check if files were created
-      sleep 2
-      if [[ -d "$GSM_INSTALL_PATH" ]] || [[ -d "$GSM_INSTALL_PATH/seiscomp" ]] || [[ -d "/opt/seiscomp" ]]; then
-        echo "[base] Installation directory found despite no success message"
-        RELEASE_FOUND=true
-        break
-      else
-        echo "[base] No installation directory found, trying next release..."
-        echo "[base] Checked paths: $GSM_INSTALL_PATH, $GSM_INSTALL_PATH/seiscomp, /opt/seiscomp"
-        ls -la /opt/ 2>&1 || true
-      fi
-    fi
-  else
-    echo "[base] GSM install command failed with exit code $INSTALL_EXIT"
-    echo "$INSTALL_OUTPUT" | grep -E "ERROR|WARNING|no longer supported|Unable to locate|not compatible|not available" || echo "$INSTALL_OUTPUT" | tail -30
-  fi
-done
+# Install SeisComP release 7 (current latest)
+echo "[base] Installing SeisComP release 7 (current latest)..."
+if [[ -f "$GSM_INSTALL_DIR/gsm/gsm.conf" ]]; then
+  sed -i "s/^release = .*/release = 7/" "$GSM_INSTALL_DIR/gsm/gsm.conf" || true
+  echo "[base] Updated GSM config to release 7"
+else
+  echo "[base] WARNING: GSM config file not found at $GSM_INSTALL_DIR/gsm/gsm.conf"
+fi
 
-if [[ "$RELEASE_FOUND" == "false" ]]; then
-  echo "[base] ERROR: Could not find a supported SeisComP release"
-  echo "[base] Attempted releases: 7, 8, 9"
-  echo "[base] Current OS configuration:"
-  if [[ -f "$GSM_INSTALL_DIR/gsm/gsm.conf" ]]; then
-    echo "[base] GSM config file contents:"
-    cat "$GSM_INSTALL_DIR/gsm/gsm.conf" || true
+echo "[base] Running: $GSM_CMD install seiscomp -y"
+# Install SeisComP release 7
+INSTALL_OUTPUT=$("$GSM_CMD" install seiscomp -y 2>&1)
+INSTALL_EXIT=$?
+INSTALL_EXIT=${INSTALL_EXIT:-0}
+echo "[base] GSM install exit code: $INSTALL_EXIT"
+
+# Show installation output
+echo "[base] Full GSM install output:"
+echo "$INSTALL_OUTPUT"
+echo "[base] --- End of GSM install output ---"
+
+# Check for success
+if [[ $INSTALL_EXIT -eq 0 ]]; then
+  # Verify installation directory was created
+  sleep 2  # Give GSM time to complete file operations
+  if [[ -d "$GSM_INSTALL_PATH" ]] || [[ -d "$GSM_INSTALL_PATH/seiscomp" ]] || [[ -d "/opt/seiscomp" ]]; then
+    echo "[base] SeisComP release 7 installed successfully"
   else
-    echo "[base] WARNING: GSM config file not found"
+    echo "[base] ERROR: Installation output indicates success but directory not found"
+    echo "[base] Checked paths: $GSM_INSTALL_PATH, $GSM_INSTALL_PATH/seiscomp, /opt/seiscomp"
+    ls -la /opt/ 2>&1 || true
+    exit 1
   fi
-  echo "[base] Available directories in /opt:"
-  ls -la /opt/ 2>&1 || true
-  echo "[base] Please check GSM logs or try manual installation"
-  echo "[base] You can try running: /opt/gsm/gsm list to see available packages"
+else
+  echo "[base] ERROR: Failed to install SeisComP release 7"
+  echo "$INSTALL_OUTPUT" | grep -E "ERROR|WARNING|no longer supported|Unable to locate|not compatible|not available" || echo "$INSTALL_OUTPUT" | tail -30
+  echo "[base] Please check GSM documentation or try manually: /opt/gsm/gsm list"
   exit 1
 fi
 

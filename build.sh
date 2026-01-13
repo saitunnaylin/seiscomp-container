@@ -10,9 +10,14 @@ docker-compose build base
 
 echo ""
 echo "=========================================="
-echo "Step 2: Building all service images"
+echo "Step 2: Building single service image"
 echo "=========================================="
-docker-compose build
+# Ensure base image exists locally before building service image
+if ! docker images | grep -q "seiscomp-base.*latest"; then
+  echo "WARNING: Base image not found, building it first..."
+  docker-compose build base
+fi
+docker-compose build seiscomp-service
 
 echo ""
 echo "=========================================="
