@@ -36,32 +36,19 @@ services:
       timeout: 5s
       retries: 5
 
-  # Single service image - all SeisComP services use this same image
-  # Only the SC7_SERVICE environment variable differs between services
-  seiscomp-service:
+  # scmaster - Messaging server and database manager
+  scmaster:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: dockerfiles/scmaster.Dockerfile
       args:
         BASE_IMAGE: seiscomp-base:latest
-      # Ensure we use the local image, not pull from Docker Hub
       pull: false
-    image: seiscomp-service:latest
-    platform: linux/amd64
-    # This service definition is only for building the image
-    # Individual services below reference this image
-    depends_on:
-      base:
-        condition: service_started
-    command: ["/bin/sh", "-c", "exit 0"]
-    restart: "no"
-
-  scmaster:
-    image: seiscomp-service:latest
+    image: seiscomp-scmaster:latest
     container_name: seiscomp-scmaster
     platform: linux/amd64
     depends_on:
-      seiscomp-service:
+      base:
         condition: service_started
       db:
         condition: service_healthy
@@ -98,12 +85,19 @@ services:
       retries: 5
       start_period: 120s
 
+  # scautopick - Automatic picker module
   scautopick:
-    image: seiscomp-service:latest
+    build:
+      context: .
+      dockerfile: dockerfiles/scautopick.Dockerfile
+      args:
+        BASE_IMAGE: seiscomp-base:latest
+      pull: false
+    image: seiscomp-scautopick:latest
     container_name: seiscomp-scautopick
     platform: linux/amd64
     depends_on:
-      seiscomp-service:
+      base:
         condition: service_started
       scmaster:
         condition: service_healthy
@@ -126,12 +120,19 @@ services:
       - ./data:/opt/seiscomp/data
     restart: unless-stopped
 
+  # scevent - Event associator module
   scevent:
-    image: seiscomp-service:latest
+    build:
+      context: .
+      dockerfile: dockerfiles/scevent.Dockerfile
+      args:
+        BASE_IMAGE: seiscomp-base:latest
+      pull: false
+    image: seiscomp-scevent:latest
     container_name: seiscomp-scevent
     platform: linux/amd64
     depends_on:
-      seiscomp-service:
+      base:
         condition: service_started
       scmaster:
         condition: service_healthy
@@ -154,12 +155,19 @@ services:
       - ./data:/opt/seiscomp/data
     restart: unless-stopped
 
+  # scwfparam - Waveform parameter processor
   scwfparam:
-    image: seiscomp-service:latest
+    build:
+      context: .
+      dockerfile: dockerfiles/scwfparam.Dockerfile
+      args:
+        BASE_IMAGE: seiscomp-base:latest
+      pull: false
+    image: seiscomp-scwfparam:latest
     container_name: seiscomp-scwfparam
     platform: linux/amd64
     depends_on:
-      seiscomp-service:
+      base:
         condition: service_started
       scmaster:
         condition: service_healthy
@@ -182,12 +190,19 @@ services:
       - ./data:/opt/seiscomp/data
     restart: unless-stopped
 
+  # scmag - Magnitude calculator module
   scmag:
-    image: seiscomp-service:latest
+    build:
+      context: .
+      dockerfile: dockerfiles/scmag.Dockerfile
+      args:
+        BASE_IMAGE: seiscomp-base:latest
+      pull: false
+    image: seiscomp-scmag:latest
     container_name: seiscomp-scmag
     platform: linux/amd64
     depends_on:
-      seiscomp-service:
+      base:
         condition: service_started
       scmaster:
         condition: service_healthy
@@ -210,12 +225,19 @@ services:
       - ./data:/opt/seiscomp/data
     restart: unless-stopped
 
+  # scamp - Amplitude processor module
   scamp:
-    image: seiscomp-service:latest
+    build:
+      context: .
+      dockerfile: dockerfiles/scamp.Dockerfile
+      args:
+        BASE_IMAGE: seiscomp-base:latest
+      pull: false
+    image: seiscomp-scamp:latest
     container_name: seiscomp-scamp
     platform: linux/amd64
     depends_on:
-      seiscomp-service:
+      base:
         condition: service_started
       scmaster:
         condition: service_healthy
@@ -238,12 +260,19 @@ services:
       - ./data:/opt/seiscomp/data
     restart: unless-stopped
 
+  # scdb - Database interface module
   scdb:
-    image: seiscomp-service:latest
+    build:
+      context: .
+      dockerfile: dockerfiles/scdb.Dockerfile
+      args:
+        BASE_IMAGE: seiscomp-base:latest
+      pull: false
+    image: seiscomp-scdb:latest
     container_name: seiscomp-scdb
     platform: linux/amd64
     depends_on:
-      seiscomp-service:
+      base:
         condition: service_started
       scmaster:
         condition: service_healthy
@@ -266,12 +295,19 @@ services:
       - ./data:/opt/seiscomp/data
     restart: unless-stopped
 
+  # scimport - Data import module
   scimport:
-    image: seiscomp-service:latest
+    build:
+      context: .
+      dockerfile: dockerfiles/scimport.Dockerfile
+      args:
+        BASE_IMAGE: seiscomp-base:latest
+      pull: false
+    image: seiscomp-scimport:latest
     container_name: seiscomp-scimport
     platform: linux/amd64
     depends_on:
-      seiscomp-service:
+      base:
         condition: service_started
       scmaster:
         condition: service_healthy
@@ -304,8 +340,6 @@ services:
     depends_on:
       base:
         condition: service_started
-      seiscomp-service:
-        condition: service_started
       db:
         condition: service_healthy
       scmaster:
@@ -327,13 +361,14 @@ services:
       SC7_DB_NAME: seiscomp
       SC7_MESSAGING_HOST: scmaster
       SC7_MESSAGING_QUEUE: production
-      # Optional: Record stream source for scrttv (waveform data)
+      # Record stream source for scrttv (waveform data) - Real-time waveforms
       # Examples:
       #   SC7_RECORD_STREAM: slink://seedlink.example.com:18000
       #   SC7_RECORD_STREAM: sdsarchive:///opt/seiscomp/var/lib/archive
       #   SC7_RECORD_STREAM: file:///path/to/miniseed
       # Leave empty for database-only mode (no real-time waveforms)
-      SC7_RECORD_STREAM: ${SC7_RECORD_STREAM:-}
+      # Using GeoNet SeedLink server for real-time waveforms
+      SC7_RECORD_STREAM: ${SC7_RECORD_STREAM:-slink://link.geonet.org.nz:18000}
       USE_GSM: "1"
       GSM_PACKAGES: "seiscomp seiscomp-gui"
     volumes:
@@ -375,7 +410,7 @@ services:
     depends_on:
       base-almalinux:
         condition: service_started
-      seiscomp-service:
+      base:
         condition: service_started
       db:
         condition: service_healthy

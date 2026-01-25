@@ -67,9 +67,11 @@ ENV PYTHON=/usr/bin/python3
 # Copy GSM configuration file
 COPY gsm/gsm.conf /tmp/gsm.conf
 
-# Copy installation script
+# Copy installation scripts
 COPY install-seiscomp.sh /usr/local/bin/install-seiscomp.sh
 RUN chmod +x /usr/local/bin/install-seiscomp.sh
+COPY scripts/ /usr/local/bin/scripts/
+RUN chmod +x /usr/local/bin/scripts/*.sh
 
 # Install SeisComP via GSM (this will be done during build)
 RUN /usr/local/bin/install-seiscomp.sh

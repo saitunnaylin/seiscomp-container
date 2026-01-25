@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "[sc7] starting container on Ubuntu 24.04"
+# Detect OS dynamically
+if [ -f /etc/os-release ]; then
+  OS_NAME=$(grep "^NAME=" /etc/os-release | cut -d'"' -f2 | cut -d' ' -f1 || echo "Unknown")
+  OS_VERSION=$(grep "^VERSION_ID=" /etc/os-release | cut -d'"' -f2 || grep "^VERSION_ID=" /etc/os-release | cut -d'=' -f2 || echo "Unknown")
+  echo "[sc7] starting container on ${OS_NAME} ${OS_VERSION}"
+else
+  echo "[sc7] starting container"
+fi
 echo "[sc7] DB: ${SC7_DB_HOST}:${SC7_DB_PORT}/${SC7_DB_NAME}"
 echo "[sc7] DB Users: Read=${SC7_DB_USER_READ:-seiscomp_ro}, Write=${SC7_DB_USER_WRITE:-seiscomp_rw}"
 
