@@ -75,7 +75,7 @@ RUN mkdir -p /etc/supervisor/conf.d && \
     echo 'startretries=3' >> /etc/supervisor/conf.d/supervisord.conf && \
     echo '' >> /etc/supervisor/conf.d/supervisord.conf && \
     echo '[program:x11vnc]' >> /etc/supervisor/conf.d/supervisord.conf && \
-    echo 'command=/usr/bin/x11vnc -forever -rfbauth /root/.vnc/passwd -create -shared -rfbport 5900 -display :1 -noxdamage -auth guess' >> /etc/supervisor/conf.d/supervisord.conf && \
+    echo 'command=/usr/bin/x11vnc -forever -rfbauth /root/.vnc/passwd -shared -rfbport 5900 -display :1 -noxdamage' >> /etc/supervisor/conf.d/supervisord.conf && \
     echo 'autorestart=true' >> /etc/supervisor/conf.d/supervisord.conf && \
     echo 'priority=200' >> /etc/supervisor/conf.d/supervisord.conf && \
     echo 'startsecs=3' >> /etc/supervisor/conf.d/supervisord.conf && \
@@ -121,8 +121,18 @@ RUN echo '#!/bin/bash' > /usr/local/bin/start-novnc.sh && \
     echo '# Wait a bit for SeisComP installation' >> /usr/local/bin/start-novnc.sh && \
     echo 'sleep 10' >> /usr/local/bin/start-novnc.sh && \
     echo '' >> /usr/local/bin/start-novnc.sh && \
+    echo '# Wait for SeisComP to be installed (check every 2 seconds, up to 60 seconds)' >> /usr/local/bin/start-novnc.sh && \
+    echo 'SEISCOMP_READY=false' >> /usr/local/bin/start-novnc.sh && \
+    echo 'for i in {1..30}; do' >> /usr/local/bin/start-novnc.sh && \
+    echo '  if [[ -d /opt/seiscomp ]] && [[ -f /opt/seiscomp/bin/scrttv ]]; then' >> /usr/local/bin/start-novnc.sh && \
+    echo '    SEISCOMP_READY=true' >> /usr/local/bin/start-novnc.sh && \
+    echo '    break' >> /usr/local/bin/start-novnc.sh && \
+    echo '  fi' >> /usr/local/bin/start-novnc.sh && \
+    echo '  sleep 2' >> /usr/local/bin/start-novnc.sh && \
+    echo 'done' >> /usr/local/bin/start-novnc.sh && \
+    echo '' >> /usr/local/bin/start-novnc.sh && \
     echo '# Set up SeisComP environment for GUI user' >> /usr/local/bin/start-novnc.sh && \
-    echo 'if [[ -d /opt/seiscomp ]]; then' >> /usr/local/bin/start-novnc.sh && \
+    echo 'if [[ "$SEISCOMP_READY" == "true" ]]; then' >> /usr/local/bin/start-novnc.sh && \
     echo '  export SEISCOMP_ROOT=/opt/seiscomp' >> /usr/local/bin/start-novnc.sh && \
     echo '  # Create maps directory to suppress map tile errors (maps are optional)' >> /usr/local/bin/start-novnc.sh && \
     echo '  mkdir -p /opt/seiscomp/share/maps 2>/dev/null || true' >> /usr/local/bin/start-novnc.sh && \
@@ -155,7 +165,7 @@ RUN echo '#!/bin/bash' > /usr/local/bin/start-novnc.sh && \
     echo '  chmod +x /home/${VNC_USER}/bin/scolv' >> /usr/local/bin/start-novnc.sh && \
     echo '  chown ${VNC_USER}:${VNC_USER} /home/${VNC_USER}/bin/scolv' >> /usr/local/bin/start-novnc.sh && \
     echo '  # Create scrttv wrapper with recordStream' >> /usr/local/bin/start-novnc.sh && \
-    echo '  cat > /home/${VNC_USER}/bin/scrttv <<SCRTTV_EOF' >> /usr/local/bin/start-novnc.sh && \
+    echo '  cat > /home/${VNC_USER}/bin/scrttv <<'\''SCRIPT_EOF'\''' >> /usr/local/bin/start-novnc.sh && \
     echo '#!/bin/bash' >> /usr/local/bin/start-novnc.sh && \
     echo 'export SEISCOMP_ROOT=/opt/seiscomp' >> /usr/local/bin/start-novnc.sh && \
     echo 'export PATH=/opt/seiscomp/bin:$PATH' >> /usr/local/bin/start-novnc.sh && \
@@ -164,21 +174,39 @@ RUN echo '#!/bin/bash' > /usr/local/bin/start-novnc.sh && \
     echo 'export QT_SESSION_MANAGER=' >> /usr/local/bin/start-novnc.sh && \
     echo 'export QT_X11_NO_MITSHM=1' >> /usr/local/bin/start-novnc.sh && \
     echo 'export XDG_SESSION_TYPE=x11' >> /usr/local/bin/start-novnc.sh && \
-    echo '  # Always connect directly to SeedLink - bypass config module completely' >> /usr/local/bin/start-novnc.sh && \
-    echo '  RECORD_STREAM="${SC7_RECORD_STREAM:-slink://link.geonet.org.nz:18000}"' >> /usr/local/bin/start-novnc.sh && \
-    echo '  echo "[scrttv-wrapper] Direct SeedLink: $RECORD_STREAM" >&2' >> /usr/local/bin/start-novnc.sh && \
-    echo '  echo "[scrttv-wrapper] Requesting channels: NZ.*.*.HH? (all HH channels from NZ network)" >&2' >> /usr/local/bin/start-novnc.sh && \
-    echo '  # Execute with offline mode, real-time flags, and channel request' >> /usr/local/bin/start-novnc.sh && \
-    echo '  # --start-at-now: Subscribe to data starting at now (real-time)' >> /usr/local/bin/start-novnc.sh && \
-    echo '  # --rt: Don'\''t ask for time window (important for SeedLink)' >> /usr/local/bin/start-novnc.sh && \
-    echo '  # --channels: Request specific channels from SeedLink' >> /usr/local/bin/start-novnc.sh && \
-    echo '  exec /opt/seiscomp/bin/scrttv --offline --no-inventory --start-at-now --rt -I "$RECORD_STREAM" --channels "NZ.*.*.HH?" "$@"' >> /usr/local/bin/start-novnc.sh && \
+    echo 'export XDG_RUNTIME_DIR=/tmp/runtime-${VNC_USER}' >> /usr/local/bin/start-novnc.sh && \
+    echo 'unset SC7_MESSAGING_HOST SC7_MESSAGING_QUEUE' >> /usr/local/bin/start-novnc.sh && \
+    echo 'if [ -z "${SC7_RECORD_STREAM}" ]; then' >> /usr/local/bin/start-novnc.sh && \
+    echo '  RECORD_STREAM="slink://link.geonet.org.nz:18000"' >> /usr/local/bin/start-novnc.sh && \
     echo 'else' >> /usr/local/bin/start-novnc.sh && \
-    echo '  exec /opt/seiscomp/bin/scrttv "$@"' >> /usr/local/bin/start-novnc.sh && \
+    echo '  RECORD_STREAM="$SC7_RECORD_STREAM"' >> /usr/local/bin/start-novnc.sh && \
     echo 'fi' >> /usr/local/bin/start-novnc.sh && \
-    echo 'SCRTTV_EOF' >> /usr/local/bin/start-novnc.sh && \
+    echo '# Only show wrapper messages if SC7_DEBUG is set' >> /usr/local/bin/start-novnc.sh && \
+    echo 'if [ -n "${SC7_DEBUG:-}" ]; then' >> /usr/local/bin/start-novnc.sh && \
+    echo '  echo "[scrttv-wrapper] Direct SeedLink: $RECORD_STREAM" >&2' >> /usr/local/bin/start-novnc.sh && \
+    echo '  echo "[scrttv-wrapper] Requesting channels: NZ.*.*.HH?" >&2' >> /usr/local/bin/start-novnc.sh && \
+    echo '  echo "[scrttv-wrapper] Using --offline --no-inventory to bypass config module" >&2' >> /usr/local/bin/start-novnc.sh && \
+    echo 'fi' >> /usr/local/bin/start-novnc.sh && \
+    echo '# Use .orig if it exists, otherwise use direct path (avoid command substitution)' >> /usr/local/bin/start-novnc.sh && \
+    echo 'if [ -f "/opt/seiscomp/bin/scrttv.orig" ] && [ ! -L "/opt/seiscomp/bin/scrttv.orig" ]; then' >> /usr/local/bin/start-novnc.sh && \
+    echo '  SCRTTV_BIN="/opt/seiscomp/bin/scrttv.orig"' >> /usr/local/bin/start-novnc.sh && \
+    echo 'else' >> /usr/local/bin/start-novnc.sh && \
+    echo '  SCRTTV_BIN="/opt/seiscomp/bin/scrttv"' >> /usr/local/bin/start-novnc.sh && \
+    echo 'fi' >> /usr/local/bin/start-novnc.sh && \
+    echo '# Build arguments array to avoid argument list too long error' >> /usr/local/bin/start-novnc.sh && \
+    echo 'ARGS=("--offline" "--no-inventory" "--start-at-now" "--rt" "-I" "$RECORD_STREAM" "--channels" "NZ.*.*.HH?")' >> /usr/local/bin/start-novnc.sh && \
+    echo '# Add user-provided arguments' >> /usr/local/bin/start-novnc.sh && \
+    echo 'ARGS+=("$@")' >> /usr/local/bin/start-novnc.sh && \
+    echo '# Launch scrttv with direct SeedLink connection' >> /usr/local/bin/start-novnc.sh && \
+    echo 'exec "$SCRTTV_BIN" "${ARGS[@]}"' >> /usr/local/bin/start-novnc.sh && \
+    echo 'SCRIPT_EOF' >> /usr/local/bin/start-novnc.sh && \
     echo '  chmod +x /home/${VNC_USER}/bin/scrttv' >> /usr/local/bin/start-novnc.sh && \
     echo '  chown ${VNC_USER}:${VNC_USER} /home/${VNC_USER}/bin/scrttv' >> /usr/local/bin/start-novnc.sh && \
+    echo '  # Create symlink to ensure wrapper is always used' >> /usr/local/bin/start-novnc.sh && \
+    echo '  if [ -f /opt/seiscomp/bin/scrttv ]; then' >> /usr/local/bin/start-novnc.sh && \
+    echo '    mv /opt/seiscomp/bin/scrttv /opt/seiscomp/bin/scrttv.orig 2>/dev/null || true' >> /usr/local/bin/start-novnc.sh && \
+    echo '    ln -sf /home/${VNC_USER}/bin/scrttv /opt/seiscomp/bin/scrttv 2>/dev/null || true' >> /usr/local/bin/start-novnc.sh && \
+    echo '  fi' >> /usr/local/bin/start-novnc.sh && \
     echo '  # Add user bin to PATH' >> /usr/local/bin/start-novnc.sh && \
     echo '  echo "export PATH=\\$HOME/bin:\\$PATH" >> /home/${VNC_USER}/.bashrc' >> /usr/local/bin/start-novnc.sh && \
     echo '  echo "export PATH=\\$HOME/bin:\\$PATH" >> /home/${VNC_USER}/.profile' >> /usr/local/bin/start-novnc.sh && \
@@ -208,10 +236,8 @@ RUN echo '#!/bin/bash' > /usr/local/bin/start-novnc.sh && \
     echo '# Stream bindings for scrttv (real-time waveforms via config module)' >> /usr/local/bin/start-novnc.sh && \
     echo '# If SC7_RECORD_STREAM is set, use it; otherwise leave unset' >> /usr/local/bin/start-novnc.sh && \
     echo 'EOF' >> /usr/local/bin/start-novnc.sh && \
-    echo '  # Add stream binding if SC7_RECORD_STREAM is set' >> /usr/local/bin/start-novnc.sh && \
-    echo '  if [ -n "${SC7_RECORD_STREAM:-}" ]; then' >> /usr/local/bin/start-novnc.sh && \
-    echo '    echo "streams = ${SC7_RECORD_STREAM}" >> /opt/seiscomp/etc/global/global.cfg' >> /usr/local/bin/start-novnc.sh && \
-    echo '  fi' >> /usr/local/bin/start-novnc.sh && \
+    echo '  # Do NOT add stream binding to global.cfg - scrttv wrapper uses direct SeedLink connection' >> /usr/local/bin/start-novnc.sh && \
+    echo '  # Stream bindings in config files would override --offline mode' >> /usr/local/bin/start-novnc.sh && \
     echo '  chmod 644 /opt/seiscomp/etc/global/global.cfg 2>/dev/null || true' >> /usr/local/bin/start-novnc.sh && \
     echo '  # Generate scolv.cfg' >> /usr/local/bin/start-novnc.sh && \
     echo '  cat > /opt/seiscomp/etc/modules/scolv.cfg <<EOF' >> /usr/local/bin/start-novnc.sh && \
@@ -236,10 +262,8 @@ RUN echo '#!/bin/bash' > /usr/local/bin/start-novnc.sh && \
     echo '# To use file-based, set: recordStream = file://path/to/miniseed' >> /usr/local/bin/start-novnc.sh && \
     echo '# Leave unset to use database-only mode (no real-time waveforms)' >> /usr/local/bin/start-novnc.sh && \
     echo 'SCRTTV_EOF' >> /usr/local/bin/start-novnc.sh && \
-    echo '  # Add recordStream only if SC7_RECORD_STREAM is set and not empty' >> /usr/local/bin/start-novnc.sh && \
-    echo '  if [ -n "${SC7_RECORD_STREAM:-}" ]; then' >> /usr/local/bin/start-novnc.sh && \
-    echo '    echo "recordStream = ${SC7_RECORD_STREAM}" >> /opt/seiscomp/etc/modules/scrttv.cfg' >> /usr/local/bin/start-novnc.sh && \
-    echo '  fi' >> /usr/local/bin/start-novnc.sh && \
+    echo '  # Do NOT add recordStream to scrttv.cfg - wrapper uses direct SeedLink connection' >> /usr/local/bin/start-novnc.sh && \
+    echo '  # recordStream in config file would override --offline mode and cause "using configured streams" message' >> /usr/local/bin/start-novnc.sh && \
     echo '  # Update client name with actual value (replace variable with expanded value)' >> /usr/local/bin/start-novnc.sh && \
     echo '  sed -i "s|connection.clientname = \${UNIQUE_CLIENT_NAME}|connection.clientname = ${UNIQUE_CLIENT_NAME}|g" /opt/seiscomp/etc/modules/scrttv.cfg' >> /usr/local/bin/start-novnc.sh && \
     echo '  chmod 644 /opt/seiscomp/etc/modules/*.cfg 2>/dev/null || true' >> /usr/local/bin/start-novnc.sh && \

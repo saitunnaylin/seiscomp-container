@@ -21,7 +21,7 @@ fi
 # Build all SeisComP module services in parallel
 # Services: scmaster, scautopick, scevent, scwfparam, scmag, scamp, scdb, scimport
 echo "Building all SeisComP module services..."
-docker-compose build scmaster scautopick scevent scwfparam scmag scamp scdb scimport
+docker-compose build scmaster scautopick scevent scwfparam scmag scamp scdb scimport novnc
 
 echo ""
 echo "=========================================="

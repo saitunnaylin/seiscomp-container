@@ -444,13 +444,18 @@ RUN echo '#!/bin/bash' > /usr/local/bin/start-rdp.sh && \
       echo '        echo "[rdp] ERROR: Session dbus failed to restart"' >> /usr/local/bin/start-rdp.sh && \
       echo '        exit 1' >> /usr/local/bin/start-rdp.sh && \
       echo '      fi' >> /usr/local/bin/start-rdp.sh && \
-      echo '      # Verify service name is not registered (retry up to 3 times)' >> /usr/local/bin/start-rdp.sh && \
+      echo '      # Verify service name is not registered and kill process if needed (retry up to 3 times)' >> /usr/local/bin/start-rdp.sh && \
       echo '      for i in 1 2 3; do' >> /usr/local/bin/start-rdp.sh && \
       echo '        SERVICE_REGISTERED=$(runuser -u ${RDP_USER} -- bash -c "export XDG_RUNTIME_DIR=/run/user/$ACTUAL_UID && export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$ACTUAL_UID/bus && dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ListNames 2>&1 | grep -q org.gnome.RemoteDesktop.Headless && echo yes || echo no" 2>/dev/null || echo no)"' >> /usr/local/bin/start-rdp.sh && \
       echo '        if [ "$SERVICE_REGISTERED" = "no" ]; then' >> /usr/local/bin/start-rdp.sh && \
       echo '          break' >> /usr/local/bin/start-rdp.sh && \
       echo '        fi' >> /usr/local/bin/start-rdp.sh && \
-      echo '        echo "[rdp] Service name still registered, waiting (attempt $i/3)..."' >> /usr/local/bin/start-rdp.sh && \
+      echo '        echo "[rdp] Service name still registered, killing process holding it (attempt $i/3)..."' >> /usr/local/bin/start-rdp.sh && \
+      echo '        SERVICE_PID=$(runuser -u ${RDP_USER} -- bash -c "export XDG_RUNTIME_DIR=/run/user/$ACTUAL_UID && export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$ACTUAL_UID/bus && dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.GetConnectionUnixProcessID string:org.gnome.RemoteDesktop.Headless 2>&1 | grep -oP '\''uint32 \\K[0-9]+'\''" 2>/dev/null || echo "")' >> /usr/local/bin/start-rdp.sh && \
+      echo '        if [ -n "$SERVICE_PID" ]; then' >> /usr/local/bin/start-rdp.sh && \
+      echo '          kill -9 $SERVICE_PID 2>/dev/null || true' >> /usr/local/bin/start-rdp.sh && \
+      echo '          sleep 2' >> /usr/local/bin/start-rdp.sh && \
+      echo '        fi' >> /usr/local/bin/start-rdp.sh && \
       echo '        sleep 3' >> /usr/local/bin/start-rdp.sh && \
       echo '      done' >> /usr/local/bin/start-rdp.sh && \
       echo '      # Start daemon with --headless flag and system dbus address' >> /usr/local/bin/start-rdp.sh && \
